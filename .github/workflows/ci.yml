@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.12", "3.13", "3.14"]
+        python-version: ["3.12", "3.13", "3.14", "3.15"]
     env:
       # TEST-NET-1 only. Tests are mocked and must never reach a live switch.
       # conftest.py also forces these values so a runner env cannot override them.
@@ -31,8 +31,7 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Install uv and Python
-        # setup-uv publishes no moving v10 tag (majors stop at v7); pin the current 10.x release.
-        uses: astral-sh/setup-uv@v10.4.0
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           python-version: ${{ matrix.python-version }}
           enable-cache: true
@@ -42,3 +41,18 @@ jobs:
 
       - name: Run tests
         run: uv run --extra dev pytest
+
+  lint:
+    name: lint (ruff)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+
+      - name: Install uv and Python
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.14"
+
+      - name: Ruff check
+        run: uvx ruff@0.17.6 check .

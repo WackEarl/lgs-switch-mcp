@@ -5,7 +5,6 @@ from __future__ import annotations
 import sys
 import warnings
 
-
 _MESSAGE = (
     "The 'netmiko-mcp-linksys' command has been renamed to 'lgs-switch-mcp'. "
     "This alias will be removed in a future release."

@@ -455,7 +455,7 @@ def test_snmp_real_run_takes_snapshot_before_first_send(
     order: list[str] = []
     monkeypatch.setattr(
         server.writes, "take_snapshot",
-        lambda _conn, tool: order.append(f"snapshot:{tool}") or {"path": "/x"},
+        lambda _conn, tool, **_kwargs: order.append(f"snapshot:{tool}") or {"path": "/x"},
     )
     sent: list[list[str]] = []
     shows = {READBACK_SNMP_ACCESS: ACCESS_SHOW_RW, READBACK_SNMP_VIEW: VIEW_SHOW_RESTRICTED}
