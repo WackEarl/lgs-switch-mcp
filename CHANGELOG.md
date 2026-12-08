@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Dependency: `paramiko` 4.0.0 -> 5.1.0. Paramiko 5 dropped `ssh-rsa`
+  (SHA-1) host-key signatures and SHA-1 key exchange. The README records
+  that the LGS328PC uses `ssh-rsa`/SHA-1 host keys and that paramiko 4.0.0
+  was pinned for that reason. The unit tests use fakes only and cannot show
+  whether the SSH handshake with the switch still works; a live SSH check
+  is required before this change is merged or deployed.
+
 ### Fixed
 
 - Write tools no longer read `show current running-config` inside the
