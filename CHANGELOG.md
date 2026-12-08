@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Write tools no longer read `show current running-config` inside the
+  write session. Like `save_config` before #19, the pre-write snapshot
+  (`SWITCH_PRE_WRITE_SNAPSHOT`) and the interface block of
+  `storm_control_set` and `rate_limit_set` read that slow dump
+  synchronously, and an applying write (`dry_run=false`) is not wrapped
+  in the call budget. A slow dump could outlive the caller while the
+  worker thread kept the SSH session and the session lock. The
+  running-config before a write now comes from the same background dump
+  as `config_read`: a slow dump answers `Pending:` and nothing is sent;
+  the next call picks up the dump and writes. The snapshot phase uses the
+  call budget even for `dry_run=false`. The interface block after a
+  change is read through the background dump after the write session is
+  closed; if it is not ready, the result carries a warning instead of
+  waiting. This covers the port, PoE, storm-control, rate-limit, syslog,
+  management-service, identity and SNMP write tools, and
+  `port_set_description`.
+
 ### Changed
 
 - The `show` tool still rejects `show version` (not a valid LGS command;
@@ -15,6 +34,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `show system fan status`, and `show system utilization`). Those
   rejections now name the reason and the command to use instead.
   Dangerous commands and config dumps through `show` stay blocked.
+- CI runs a ruff lint job, tests also run on Python 3.15, and setup-uv is
+  updated to v10.4.2.
 
 ## [0.4.1] - 2026-11-27
 

@@ -14,7 +14,7 @@ import re
 import time
 from typing import Any
 
-from lgs_switch_mcp import configstore, writes
+from lgs_switch_mcp import configdump, configstore, writes
 from lgs_switch_mcp.commands import (
     CABLE_DIAG,
     HTTP_DISABLE,
@@ -106,6 +106,8 @@ def _run(tool: str, params: dict[str, Any], build: Any, *, dry_run: bool) -> str
         _require_bool(dry_run, "dry_run")
         plan = build()
         output = writes.execute(plan, dry_run=dry_run)
+    except configdump.ConfigDumpPending as exc:
+        return fail(tool, params, f"Pending: {exc}", allowed=True)
     except ValidationError as exc:
         return fail(tool, params, f"Rejected: {exc}", allowed=False)
     except SwitchConnectionError as exc:

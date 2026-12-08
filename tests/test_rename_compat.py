@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import importlib
-import subprocess
 import sys
 import warnings
 from importlib.metadata import entry_points
@@ -48,8 +47,8 @@ def test_legacy_import_is_deprecated_alias() -> None:
 
 
 def test_deprecated_console_script_warns(capsys: pytest.CaptureFixture[str]) -> None:
-    from lgs_switch_mcp.compat import _MESSAGE, deprecated_main
     from lgs_switch_mcp import server as server_mod
+    from lgs_switch_mcp.compat import _MESSAGE, deprecated_main
 
     called = {"n": 0}
 

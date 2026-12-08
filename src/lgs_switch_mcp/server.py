@@ -558,6 +558,8 @@ def port_set_description(
                 data.get("after", {}).get(READBACK_DESCRIPTION, ""), port, text
             )
             output = json.dumps(data, indent=2, ensure_ascii=False)
+    except configdump.ConfigDumpPending as exc:
+        return _fail(tool, params, f"Pending: {exc}", allowed=True)
     except ValidationError as exc:
         return _fail(tool, params, f"Rejected: {exc}", allowed=False)
     except SwitchConnectionError as exc:
@@ -589,7 +591,7 @@ def _snmp_send(conn: Any, commands: list[str], **kwargs: Any) -> str:
         raise _DryRunStop(commands)
     state = _SNMP_SNAPSHOT.get()
     if state is not None and "result" not in state:
-        result = writes.take_snapshot(conn, state["tool"])
+        result = writes.take_snapshot(conn, state["tool"], prefetched=state.get("prefetched"))
         result.pop("config", None)
         state["result"] = result
     return _send_config(conn, commands, **kwargs)
@@ -600,7 +602,21 @@ def _snmp_call(tool: str, params: dict[str, Any], dry_run: bool, impl: Any) -> s
     if not isinstance(dry_run, bool):
         return _fail(tool, params, "Rejected: dry_run must be true or false.", allowed=False)
     flag = _SNMP_DRY_RUN.set(dry_run)
-    snap = _SNMP_SNAPSHOT.set(None if dry_run else {"tool": tool})
+    state_in: dict[str, Any] | None = None
+    if not dry_run:
+        state_in = {"tool": tool}
+        if writes.snapshot_mode() != "off":
+            # Background dump before the SNMP session opens (see
+            # writes.pre_write_dump). A slow dump answers Pending and
+            # nothing is sent.
+            try:
+                state_in["prefetched"] = writes.pre_write_dump(
+                    writes.WritePlan(tool=tool, stages=[]), dry_run=False
+                )
+            except configdump.ConfigDumpPending as exc:
+                _SNMP_DRY_RUN.reset(flag)
+                return _fail(tool, params, f"Pending: {exc}", allowed=True)
+    snap = _SNMP_SNAPSHOT.set(state_in)
     try:
         result = impl()
         state = _SNMP_SNAPSHOT.get()

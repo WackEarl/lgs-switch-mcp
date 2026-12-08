@@ -44,6 +44,7 @@ from lgs_switch_mcp.validation import (
 
 SNAPSHOT_MODES = ("required", "best-effort", "off")
 NOT_SAVED = "Not saved to startup-config. Use save_config to persist."
+_CONFIG_BEFORE_KEY = "_config_before"
 
 
 def snapshot_mode() -> str:
@@ -159,16 +160,35 @@ def _send_exec(conn: Any, command: str) -> str:
     return masked
 
 
-def take_snapshot(conn: Any, tool: str) -> dict[str, Any]:
+@dataclass
+class PreWriteDump:
+    """Masked running-config read before a write, from the background dump.
+
+    ``config`` is None when the dump failed; ``error`` then says why."""
+
+    config: str | None
+    error: str | None = None
+
+
+def take_snapshot(
+    conn: Any, tool: str, *, prefetched: PreWriteDump | None = None
+) -> dict[str, Any]:
     """Store a masked running-config snapshot per SWITCH_PRE_WRITE_SNAPSHOT.
 
     ``required``: failure raises (the write is refused before anything is
-    sent). ``best-effort``: failure is reported. ``off``: skipped."""
+    sent). ``best-effort``: failure is reported. ``off``: skipped.
+    ``prefetched`` is the running-config from the background dump; without
+    it the running-config is read on ``conn``."""
     mode = snapshot_mode()
     if mode == "off":
         return {"skipped": "SWITCH_PRE_WRITE_SNAPSHOT=off"}
     try:
-        masked = read_config(conn, "running")
+        if prefetched is None:
+            masked = read_config(conn, "running")
+        elif prefetched.config is None:
+            raise SwitchConnectionError(prefetched.error or "running-config unavailable")
+        else:
+            masked = prefetched.config
         stored = configstore.store_backup(masked, "running", tag=f"pre-{tool}")
     except (SwitchConnectionError, OSError, ValidationError) as exc:
         message = redact_secrets(str(exc))
@@ -184,11 +204,69 @@ def take_snapshot(conn: Any, tool: str) -> dict[str, Any]:
     return stored
 
 
-def execute(plan: WritePlan, *, dry_run: bool) -> str:
+def _needs_pre_write_dump(plan: WritePlan, dry_run: bool) -> bool:
+    """True when execute would read the running-config before sending."""
+    if plan.config_block_port is not None:
+        return True  # interface block before the change (also in a dry run)
+    return not dry_run and plan.snapshot and snapshot_mode() != "off"
+
+
+def _background_running_config() -> str:
+    """Masked running-config from the background dump (config_read path).
+
+    Uses the call budget even when the caller has none (applying writes),
+    like the snapshot phase of save_config. Raises
+    configdump.ConfigDumpPending when the dump is not finished in time."""
+    from lgs_switch_mcp import configdump, connection  # circular at module level
+
+    if connection.remaining_budget() is None:
+        with connection.call_deadline():
+            return configdump.running_config().config
+    return configdump.running_config().config
+
+
+def pre_write_dump(plan: WritePlan, *, dry_run: bool) -> PreWriteDump | None:
+    """Running-config for a write, via the background dump of config_read.
+
+    ``show current running-config`` is too slow to run inside the write
+    session: it outlives the caller's request timeout, and an applying
+    write (dry_run=false) is not wrapped in the call budget. A client abort
+    then leaves the worker thread and the SSH session running.
+
+    Returns None when the plan needs no running-config. Raises
+    configdump.ConfigDumpPending when the dump is not finished within the
+    call budget; nothing has been sent then."""
+    if not _needs_pre_write_dump(plan, dry_run):
+        return None
+    from lgs_switch_mcp import configdump  # circular at module level
+
+    try:
+        return PreWriteDump(_background_running_config())
+    except configdump.ConfigDumpPending:
+        raise
+    except SwitchConnectionError as exc:
+        return PreWriteDump(None, redact_secrets(str(exc)))
+
+
+def execute(
+    plan: WritePlan, *, dry_run: bool, prefetched: PreWriteDump | None = None
+) -> str:
     """Run the plan (see module docstring). Returns a JSON document.
 
-    Raises ValidationError / SwitchConnectionError; messages are redacted.
+    ``prefetched`` is the running-config read beforehand with
+    ``pre_write_dump``. Without it, a plan that needs the running-config
+    gets it from the background dump here, before the write session opens.
+
+    Raises ValidationError / SwitchConnectionError /
+    configdump.ConfigDumpPending; messages are redacted.
     """
+    if prefetched is None:
+        prefetched = pre_write_dump(plan, dry_run=dry_run)
+
+    def _running_before() -> tuple[str | None, str | None]:
+        if prefetched is None:
+            return None, None
+        return prefetched.config, prefetched.error
 
     def _run(conn: Any) -> dict[str, Any]:
         before = _read_states(conn, plan.readbacks)
@@ -197,10 +275,9 @@ def execute(plan: WritePlan, *, dry_run: bool) -> str:
         result: dict[str, Any] = {"tool": plan.tool, "dry_run": dry_run}
         if dry_run:
             if plan.config_block_port is not None:
-                try:
-                    config_before = read_config(conn, "running")
-                except SwitchConnectionError as exc:
-                    warnings.append(f"Current interface config unavailable: {exc}")
+                config_before, error = _running_before()
+                if config_before is None and error is not None:
+                    warnings.append(f"Current interface config unavailable: {error}")
             result.update(
                 sent=False,
                 commands=plan.commands,
@@ -215,13 +292,12 @@ def execute(plan: WritePlan, *, dry_run: bool) -> str:
 
         snapshot: dict[str, Any] = {"skipped": "not a configuration change"}
         if plan.snapshot:
-            snapshot = take_snapshot(conn, plan.tool)
+            snapshot = take_snapshot(conn, plan.tool, prefetched=prefetched)
             config_before = snapshot.pop("config", None)
         if plan.config_block_port is not None and config_before is None:
-            try:
-                config_before = read_config(conn, "running")
-            except SwitchConnectionError as exc:
-                warnings.append(f"Interface config before the change unavailable: {exc}")
+            config_before, error = _running_before()
+            if config_before is None and error is not None:
+                warnings.append(f"Interface config before the change unavailable: {error}")
 
         sent: list[str] = []
         outputs: list[str] = []
@@ -265,28 +341,42 @@ def execute(plan: WritePlan, *, dry_run: bool) -> str:
             )
             for command in plan.readbacks
         }
-        if plan.config_block_port is not None:
-            try:
-                config_after: str | None = read_config(conn, "running")
-            except SwitchConnectionError as exc:
-                config_after = None
-                warnings.append(f"Interface config after the change unavailable: {exc}")
-            block_before = _block(config_before, plan.config_block_port)
-            block_after = _block(config_after, plan.config_block_port)
-            result["interface_config_before"] = block_before
-            result["interface_config_after"] = block_after
-            if block_before is not None and block_after is not None:
-                result["diff"]["interface config"] = configstore.unified_diff(
-                    block_before, block_after, before_label="before", after_label="after"
-                )
         result["expected"] = plan.expected
         result["warnings"] = warnings
         result["note"] = NOT_SAVED
+        result[_CONFIG_BEFORE_KEY] = config_before
         return result
 
     data = run_in_session(_run, enable_session_log=False)
+    config_before = data.pop(_CONFIG_BEFORE_KEY, None)
     if not dry_run and plan.after_write is not None:
         plan.after_write()
+    if plan.config_block_port is not None and not dry_run and data.get("sent"):
+        # The interface block after the change needs a fresh running-config.
+        # It is read through the background dump after the write session is
+        # closed, so a slow dump cannot hold the session or the lock. The
+        # change is already sent: a slow dump is only a warning here.
+        from lgs_switch_mcp import configdump  # circular at module level
+
+        warnings = data["warnings"]
+        config_after: str | None = None
+        try:
+            config_after = _background_running_config()
+        except configdump.ConfigDumpPending as exc:
+            warnings.append(
+                f"Interface config after the change not ready: {exc} "
+                "The change itself was sent; use config_read to see the running-config."
+            )
+        except SwitchConnectionError as exc:
+            warnings.append(f"Interface config after the change unavailable: {exc}")
+        block_before = _block(config_before, plan.config_block_port)
+        block_after = _block(config_after, plan.config_block_port)
+        data["interface_config_before"] = block_before
+        data["interface_config_after"] = block_after
+        if block_before is not None and block_after is not None:
+            data["diff"]["interface config"] = configstore.unified_diff(
+                block_before, block_after, before_label="before", after_label="after"
+            )
     return json.dumps(data, indent=2, ensure_ascii=False)
 
 
