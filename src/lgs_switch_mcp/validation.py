@@ -33,8 +33,11 @@ class ValidationError(ValueError):
 REDACTED_COMMUNITY = "[REDACTED]"
 
 # View / group / security identifiers. Capped at 28 so derived names
-# "{view}_grp" / "{view}_sec" stay within the CLI's 32-character limit.
-SNMP_NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,27}$")
+# "{view}grp" / "{view}sec" stay within the CLI's 32-character limit. No
+# underscore: the switch (LGS328PC) rejects it in names.
+SNMP_NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9-]{0,27}$")
+# Keep "_" allowed here: redaction uses this check, so a stricter pattern would
+# stop redacting such values. snmp_community_create refuses them itself.
 SNMP_COMMUNITY_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_]{7,31}$")
 SNMP_COMMUNITY_MIN = 8
 SNMP_COMMUNITY_MAX = 32
@@ -173,7 +176,8 @@ def validate_snmp_name(name: str, *, what: str = "name") -> str:
     if not isinstance(name, str) or not SNMP_NAME_RE.fullmatch(name):
         raise ValidationError(
             f"Invalid SNMP {what} {name!r}. Use 1..28 characters matching "
-            "[A-Za-z][A-Za-z0-9_-]* (no dots, spaces, or quotes)."
+            "[A-Za-z][A-Za-z0-9-]* (no underscores, dots, spaces, or quotes; "
+            "the switch rejects underscores)."
         )
     if name.lower() in SNMP_RESERVED_NAMES:
         raise ValidationError(

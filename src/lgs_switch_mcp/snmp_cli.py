@@ -175,11 +175,11 @@ def redact_community_name_fields(text: str) -> str:
 
 
 def group_name_for_view(view_name: str) -> str:
-    return f"{view_name}_grp"
+    return f"{view_name}grp"
 
 
 def security_name_for_view(view_name: str) -> str:
-    return f"{view_name}_sec"
+    return f"{view_name}sec"
 
 
 def normalize_subtree(subtree: str) -> str:

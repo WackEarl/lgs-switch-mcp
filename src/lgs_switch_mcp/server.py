@@ -90,6 +90,7 @@ from lgs_switch_mcp.toolkit import (
     with_audit_warning,
 )
 from lgs_switch_mcp.validation import (
+    REDACTED_COMMUNITY,
     ValidationError,
     canonical_port,
     port_policy_text,
@@ -582,11 +583,16 @@ _SNMP_DRY_RUN: ContextVar[bool] = ContextVar("snmp_dry_run", default=False)
 _SNMP_SNAPSHOT: ContextVar[dict[str, Any] | None] = ContextVar("snmp_snapshot", default=None)
 
 
-def _snmp_send(conn: Any, commands: list[str], **kwargs: Any) -> str:
+def _snmp_send(
+    conn: Any, commands: list[str], *, step_names: list[str] | None = None, **kwargs: Any
+) -> str:
     """Send an SNMP config set, honoring dry run and the pre-write snapshot.
 
     In a dry run, all prechecks before the first send have passed when this
-    raises. The snapshot is taken once, right before the first real send."""
+    raises. The snapshot is taken once, right before the first real send.
+
+    With ``step_names`` (the commands as they may be shown, without secrets)
+    each command is sent on its own and the first failure stops the rest."""
     if _SNMP_DRY_RUN.get():
         raise _DryRunStop(commands)
     state = _SNMP_SNAPSHOT.get()
@@ -594,7 +600,38 @@ def _snmp_send(conn: Any, commands: list[str], **kwargs: Any) -> str:
         result = writes.take_snapshot(conn, state["tool"], prefetched=state.get("prefetched"))
         result.pop("config", None)
         state["result"] = result
-    return _send_config(conn, commands, **kwargs)
+    if step_names is None:
+        return _send_config(conn, commands, **kwargs)
+    outputs: list[str] = []
+    for index, command in enumerate(commands):
+        try:
+            outputs.append(_send_config(conn, [command], **kwargs))
+        except SwitchConnectionError as exc:
+            raise _snmp_step_failed(index, step_names, exc) from None
+    return "\n".join(outputs)
+
+
+def _snmp_step_failed(
+    index: int, step_names: list[str], exc: SwitchConnectionError
+) -> SwitchConnectionError:
+    """Name the failed step and what was sent before it. No secrets."""
+    total = len(step_names)
+    before = "; ".join(f"{n} ({name})" for n, name in enumerate(step_names[:index], 1))
+    text = (
+        f"Step {index + 1} of {total} failed: {step_names[index]}. "
+        + (
+            f"Sent without an error before it: step {before}. "
+            if before
+            else "No step was sent without an error before it. "
+        )
+        + "No later step was sent. "
+    )
+    if index:
+        text += (
+            "Entries may be left on the switch; check with 'show snmp group' "
+            "and 'show snmp group access'. "
+        )
+    return SwitchConnectionError(text + str(exc))
 
 
 def _snmp_call(tool: str, params: dict[str, Any], dry_run: bool, impl: Any) -> str:
@@ -977,7 +1014,9 @@ def _snmp_community_create_impl(
 
     view_name is the read view. access is 'ro' or 'rw'; 'rw' requires a
     separate write_view built with snmp_write_view_create (only the
-    writable columns, no per-port exclusions). The secret is never
+    writable columns, no per-port exclusions). The three commands are
+    sent one by one and the first failure stops; nothing is rolled back.
+    The secret is never
     a tool argument and is redacted as [REDACTED] in all output. Does not
     save. Gate with hub unlock. The CLI syntax is not live-confirmed; see
     the README.
@@ -990,15 +1029,23 @@ def _snmp_community_create_impl(
         if write_view is not None:
             write_view = validate_snmp_name(write_view, what="write view name")
         community = validate_snmp_community_secret()
+        if "_" in community:
+            raise ValidationError(
+                "SWITCH_SNMP_COMMUNITY contains an underscore, which the switch "
+                "rejected in a view name. Set a value without underscores. The value is not shown."
+            )
         commands = build_community_create_commands(
             view_name, access, community, write_view
+        )
+        step_names = build_community_create_commands(
+            view_name, access, REDACTED_COMMUNITY, write_view
         )
 
         def _run(conn: Any) -> str:
             _precheck_view_for_community(
                 conn, view_name, write_view if access == "rw" else None
             )
-            _snmp_send(conn, commands)
+            _snmp_send(conn, commands, step_names=step_names)
             try:
                 community_out = _snmp_exec(conn, READBACK_SNMP_COMMUNITY)
                 group_out = _snmp_exec(conn, READBACK_SNMP_GROUP)
