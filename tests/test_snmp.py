@@ -1503,7 +1503,7 @@ def test_cody_show_snmp_community_listing_keeps_hash_and_gt_headers(
 
 
 # ---------------------------------------------------------------------------
-# Write views (Task 48; simplified on Roland's decision of 2026-11-13): a
+# Write views (Task 48; simplified on the operator's decision of 2026-11-13): a
 # write view holds only the columns ifAdminStatus, ifAlias and
 # pethPsePortAdminEnable. There are no per-port exclusions any more; the
 # protected ports are refused by the port tools only (SWITCH_PROTECTED_PORTS).
