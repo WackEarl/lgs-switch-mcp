@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `snmp_community_create` no longer sends names with an underscore, which
+  the switch rejects: the group and security names are now `<view>grp` and
+  `<view>sec`. It sends its three commands one at a time, stops at the first
+  failure and names the failed step. Nothing is rolled back. Not
+  live-confirmed.
+
+### Changed
+
+- SNMP view names containing `_` are now rejected, and
+  `snmp_community_create` refuses a `SWITCH_SNMP_COMMUNITY` containing `_`.
+
 ## [0.4.2] - 2026-12-27
 
 ### Fixed

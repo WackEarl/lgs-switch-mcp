@@ -80,7 +80,7 @@ so the package is installed in that environment.
 | `SWITCH_HOST` | yes (at tool call) | Switch IP or hostname. |
 | `SWITCH_USER` | yes (at tool call) | SSH username. |
 | `SWITCH_PASSWORD` | yes (at tool call) | SSH password. Never logged or returned. |
-| `SWITCH_SNMP_COMMUNITY` | yes before `snmp_community_create` / `snmp_community_remove` | SNMPv2c community string for the new, non-default community. Never a tool argument, never logged or returned (shown as `[REDACTED]`). Must not be `public` or `private`; 8–32 characters from `[A-Za-z0-9_]` (no dots or dashes). An invalid value is not used for redaction. |
+| `SWITCH_SNMP_COMMUNITY` | yes before `snmp_community_create` / `snmp_community_remove` | SNMPv2c community string for the new, non-default community. Never a tool argument, never logged or returned (shown as `[REDACTED]`). Must not be `public` or `private`; 8–32 characters from `[A-Za-z0-9_]` (no dots or dashes). `snmp_community_create` also refuses `_`, because the switch rejected it in a view name. An invalid value is not used for redaction. |
 | `SWITCH_SNMP_WRITE_ENABLED` | yes (`1`) before any SNMP write tool | Hard gate, **off by default**. SNMP write tools refuse unless this is exactly `1`. Leave it unset until the remaining unconfirmed CLI (community create/remove) has been verified live. |
 | `SWITCH_DEVICE_TYPE` | no | netmiko device type. Default: `cisco_s300`. |
 | `SWITCH_KNOWN_HOSTS` | yes (at tool call) | Path to an OpenSSH `known_hosts` file with the switch host key. System host keys are not used. |
@@ -424,10 +424,22 @@ flag. The tools use the Linksys form **without** `index` and without
 that flag. If the device rejects a command, stop and confirm the ISS
 variant live; do not guess.
 
+**No underscores.** On an LGS328PC, `snmp view ha_read 1.3.6.1.2.1.2
+included` was rejected with `% Invalid Input`, while the same command with
+`haread` was accepted. View names therefore may not contain `_`, the
+derived group and security names have no separator, and
+`snmp_community_create` refuses a community value that contains `_`
+(`snmp_community_remove` and redaction still accept such a value).
+
+`snmp_community_create` sends its three commands one at a time and stops at
+the first failure. The error names the step, what was sent before it and
+that nothing later was sent. There is no rollback: after a failure at step 2
+or 3, check `show snmp group` and `show snmp group access`.
+
 The community string is **only** read from `SWITCH_SNMP_COMMUNITY` (8–32
 characters from `[A-Za-z0-9_]`, not `public`/`private`). It is never a
 tool argument and is not reused as the group or security name (those are
-derived as `<view>_grp` / `<view>_sec`). It is replaced with `[REDACTED]`
+derived as `<view>grp` / `<view>sec`). It is replaced with `[REDACTED]`
 in tool output, audit entries, and exceptions, including `re.escape`/`repr`
 forms and a wrapped `snmp community name … security` span. An invalid env
 value is not used for redaction (and is warned at startup). SNMP write
@@ -446,10 +458,10 @@ Suggested order, each call unlock-gated:
 3. `snmp_view_create("<view>", "power-ethernet")` — OID
    `1.3.6.1.2.1.105`, so HA can read PoE state and budget
 4. For `rw` only:
-   `snmp_write_view_create("<view>_w", "ifAdminStatus")`,
-   `snmp_write_view_create("<view>_w", "ifAlias")` and, for PoE
-   switching, `snmp_write_view_create("<view>_w", "pethPsePortAdminEnable")`
-5. `snmp_community_create("<view>", "rw", "<view>_w")` (or
+   `snmp_write_view_create("<view>w", "ifAdminStatus")`,
+   `snmp_write_view_create("<view>w", "ifAlias")` and, for PoE
+   switching, `snmp_write_view_create("<view>w", "pethPsePortAdminEnable")`
+5. `snmp_community_create("<view>", "rw", "<view>w")` (or
    `snmp_community_create("<view>", "ro")`)
 6. `snmp_community_remove("public")` then `snmp_community_remove("private")`
    — refused unless the configured community is present and mapped to a

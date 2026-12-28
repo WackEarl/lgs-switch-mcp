@@ -71,7 +71,7 @@ Row Status: active
 ------------------------------
 Community Index: ifmib
 Community Name: HaIfMibComm9x
-Security Name: ifmib_sec
+Security Name: ifmibsec
 Context Name:
 Storage Type: nonVolatile
 Row Status: active
@@ -105,7 +105,7 @@ View Type: included
 Storage Type: nonVolatile
 Row Status: active
 ------------------------------
-View Name: ifmib_w
+View Name: ifmibw
 Subtree OID: 1.3.6.1.2.1.2.2.1.7
 Subtree Mask:
 View Type: included
@@ -124,8 +124,8 @@ Row Status: active
 """
 
 GROUP_SHOW = """
-Group Name: ifmib_grp
-User Name: ifmib_sec
+Group Name: ifmibgrp
+User Name: ifmibsec
 Security Model: v2c
 Storage Type: nonVolatile
 Row Status: active
@@ -137,17 +137,17 @@ Row Status: active
 """
 
 ACCESS_SHOW_RW = """
-Group Name: ifmib_grp
+Group Name: ifmibgrp
 Security Model: v2c
 Read View: ifmib
-Write View: ifmib_w
+Write View: ifmibw
 Notify View: none
 Storage Type: nonVolatile
 Row Status: active
 """
 
 ACCESS_SHOW_ISO_WRITE = """
-Group Name: ifmib_grp
+Group Name: ifmibgrp
 Security Model: v2c
 Read View: ifmib
 Write View: iso
@@ -184,7 +184,7 @@ def community_env(monkeypatch: pytest.MonkeyPatch) -> str:
 
 def test_validate_snmp_name_accepts_and_rejects() -> None:
     assert validate_snmp_name("ifmib", what="view name") == "ifmib"
-    assert validate_snmp_name("Ha_View-1", what="view name") == "Ha_View-1"
+    assert validate_snmp_name("Ha-View-1", what="view name") == "Ha-View-1"
     with pytest.raises(ValidationError, match="Invalid SNMP view name"):
         validate_snmp_name("1bad", what="view name")
     with pytest.raises(ValidationError, match="Invalid SNMP view name"):
@@ -195,7 +195,7 @@ def test_validate_snmp_name_accepts_and_rejects() -> None:
         validate_snmp_name("iso", what="view name")
     with pytest.raises(ValidationError, match="reserved"):
         validate_snmp_name("DefaultSuper", what="view name")
-    # 29 characters would overflow {name}_grp (32-char CLI limit is 28+4).
+    # 29 characters exceed the 28-character view name limit.
     with pytest.raises(ValidationError, match="Invalid SNMP view name"):
         validate_snmp_name("a" + "b" * 28, what="view name")
 
@@ -293,19 +293,19 @@ def test_normalize_subtree_allowlist() -> None:
 def test_command_builders_and_redacted_listing(community_env: str) -> None:
     view_cmds = build_view_create_commands("ifmib", "1.3.6.1.2.1.2")
     assert view_cmds == ["snmp view ifmib 1.3.6.1.2.1.2 included"]
-    cmds = build_community_create_commands("ifmib", "rw", SECRET, "ifmib_w")
-    assert cmds[0] == "snmp group ifmib_grp user ifmib_sec security-model v2c"
-    assert cmds[1] == "snmp access ifmib_grp v2c read ifmib write ifmib_w notify none"
-    assert cmds[2] == f"snmp community name {SECRET} security ifmib_sec"
+    cmds = build_community_create_commands("ifmib", "rw", SECRET, "ifmibw")
+    assert cmds[0] == "snmp group ifmibgrp user ifmibsec security-model v2c"
+    assert cmds[1] == "snmp access ifmibgrp v2c read ifmib write ifmibw notify none"
+    assert cmds[2] == f"snmp community name {SECRET} security ifmibsec"
     # Security name is derived, not the secret.
-    assert security_name_for_view("ifmib") == "ifmib_sec"
-    assert group_name_for_view("ifmib") == "ifmib_grp"
+    assert security_name_for_view("ifmib") == "ifmibsec"
+    assert group_name_for_view("ifmib") == "ifmibgrp"
     assert SECRET not in cmds[0]
     assert SECRET not in cmds[1]
     listing = format_sent_commands(cmds)
     assert SECRET not in listing
     assert "[REDACTED]" in listing
-    assert "snmp community name [REDACTED] security ifmib_sec" in listing
+    assert "snmp community name [REDACTED] security ifmibsec" in listing
     ro = build_community_create_commands("ifmib", "ro", SECRET)
     assert "write none" in ro[1]
     assert build_community_remove_commands("public") == ["no snmp community name public"]
@@ -328,7 +328,7 @@ def test_redact_community_listing_hides_all_names(community_env: str) -> None:
     assert "Community Name: public" not in out
     assert "Community Name: private" not in out
     # Security name is not the secret and may remain.
-    assert "ifmib_sec" in out
+    assert "ifmibsec" in out
 
 
 def test_redact_show_output_for_community_command(community_env: str) -> None:
@@ -343,7 +343,7 @@ def test_redact_show_output_for_community_command(community_env: str) -> None:
 
 def test_redact_in_exception_message(community_env: str) -> None:
     err = SwitchConnectionError(
-        redact_secrets(f"Device rejected:\nsnmp community name {SECRET} security ifmib_sec")
+        redact_secrets(f"Device rejected:\nsnmp community name {SECRET} security ifmibsec")
     )
     assert SECRET not in str(err)
     assert "[REDACTED]" in str(err)
@@ -372,7 +372,7 @@ def test_session_log_redaction_does_not_clobber_unrelated_index(
     path = tmp_path / "session.log"
     path.write_text(
         "Port Index: 1\nGi0/1 up, line protocol is up\n"
-        f"snmp community name {SECRET} security ifmib_sec\n",
+        f"snmp community name {SECRET} security ifmibsec\n",
         encoding="utf-8",
     )
     monkeypatch.setenv("SWITCH_SESSION_LOG", str(path))
@@ -389,7 +389,7 @@ def test_session_log_is_redacted_after_write(
 ) -> None:
     path = tmp_path / "session.log"
     path.write_text(
-        f"LGS328PC(config)# snmp community name {SECRET} security ifmib_sec\n"
+        f"LGS328PC(config)# snmp community name {SECRET} security ifmibsec\n"
         "Community Name: public\n",
         encoding="utf-8",
     )
@@ -404,18 +404,18 @@ def test_session_log_is_redacted_after_write(
 def test_parsers_read_iss_blocks() -> None:
     communities = parse_snmp_community(COMMUNITY_SHOW)
     assert [item.name for item in communities] == ["public", SECRET, "private"]
-    assert communities[1].security_name == "ifmib_sec"
+    assert communities[1].security_name == "ifmibsec"
     views = parse_snmp_viewtree(VIEW_SHOW_RESTRICTED)
     assert [(item.name, item.oid) for item in views if item.name == "ifmib"] == [
         ("ifmib", "1.3.6.1.2.1.2"),
         ("ifmib", "1.3.6.1.2.1.31"),
     ]
     groups = parse_snmp_group(GROUP_SHOW)
-    assert groups[0].group == "ifmib_grp"
-    assert groups[0].user == "ifmib_sec"
+    assert groups[0].group == "ifmibgrp"
+    assert groups[0].user == "ifmibsec"
     access = parse_snmp_access(ACCESS_SHOW_RW)
     assert access[0].read_view == "ifmib"
-    assert access[0].write_view == "ifmib_w"
+    assert access[0].write_view == "ifmibw"
     users = parse_snmp_user(USER_SHOW)
     assert user_present(USER_SHOW, "noAuthUser")
     assert not user_present(USER_SHOW, "admin")
@@ -444,7 +444,7 @@ def test_configured_community_ready_success(community_env: str) -> None:
         community=SECRET,
     )
     assert SECRET not in status
-    assert "ifmib_grp" in status
+    assert "ifmibgrp" in status
     assert "allow-listed" in status
 
 
@@ -497,7 +497,7 @@ Security Name: none
 ------------------------------
 Community Index: ifmib
 Community Name: HaIfMibComm9x
-Security Name: ifmib_sec
+Security Name: ifmibsec
 """
     entries = parse_snmp_community(listing)
     assert resolve_removable_community_name("public", entries, SECRET) == "PUBLIC"
@@ -575,18 +575,18 @@ def test_snmp_community_create_and_redaction(community_env: str) -> None:
             patch("lgs_switch_mcp.server._send_config", return_value="ok") as sent,
         ):
             result = callback(Conn())
-            sent.assert_called_once()
-            sent_cmds = sent.call_args.args[1]
-            assert sent_cmds[-1] == f"snmp community name {SECRET} security ifmib_sec"
+            assert sent.call_count == 3
+            sent_cmds = [c for call in sent.call_args_list for c in call.args[1]]
+            assert sent_cmds[-1] == f"snmp community name {SECRET} security ifmibsec"
         return result
 
     with patch("lgs_switch_mcp.server.run_in_session", side_effect=fake_session):
-        result = snmp_community_create("ifmib", "rw", "ifmib_w", dry_run=False)
+        result = snmp_community_create("ifmib", "rw", "ifmibw", dry_run=False)
     assert SECRET not in result
     assert "[REDACTED]" in result
-    assert "snmp community name [REDACTED] security ifmib_sec" in result
+    assert "snmp community name [REDACTED] security ifmibsec" in result
     assert "Read-back check:" in result
-    assert "ifmib_grp" in result
+    assert "ifmibgrp" in result
 
 
 def test_snmp_community_create_requires_env(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -628,7 +628,7 @@ def test_snmp_community_remove_happy_path(community_env: str) -> None:
     after = """
 Community Index: ifmib
 Community Name: HaIfMibComm9x
-Security Name: ifmib_sec
+Security Name: ifmibsec
 ------------------------------
 Community Index: private
 Community Name: private
@@ -858,6 +858,8 @@ def test_cody_cmd_verify_timeout_does_not_leak(community_env: str, audit_log) ->
     from netmiko.exceptions import ReadTimeout
 
     def cfg_timeout(cmds: list[str]) -> str:
+        if "community" not in cmds[-1]:
+            return ""
         pat = __import__("re").escape(cmds[-1].strip())
         raise ReadTimeout(f"\n\nPattern not detected: {pat!r} in output.\n")
 
@@ -886,6 +888,8 @@ def test_cody_wrapped_echo_does_not_leak(monkeypatch: pytest.MonkeyPatch, audit_
     monkeypatch.setenv("SWITCH_SNMP_COMMUNITY", secret)
 
     def cfg_wrap(cmds: list[str]) -> str:
+        if "community" not in cmds[-1]:
+            return ""
         line = cmds[-1]
         cut = len("snmp community name ") + 12
         return (
@@ -914,6 +918,8 @@ def test_cody_wrapped_echo_at_column_60(monkeypatch: pytest.MonkeyPatch) -> None
     monkeypatch.setenv("SWITCH_SNMP_COMMUNITY", secret)
 
     def cfg_wrap(cmds: list[str]) -> str:
+        if "community" not in cmds[-1]:
+            return ""
         line = cmds[-1]
         wrapped = line[:60] + "\r\n" + line[60:]
         return f"sw(config)# {wrapped}\r\n% Invalid input detected\r\nsw(config)#"
@@ -958,7 +964,7 @@ def test_cody_unparseable_readback_after_send_is_not_rejected(
     sent: list[str] = []
     shows = {
         READBACK_SNMP_VIEW: VIEW_SHOW_RESTRICTED,
-        READBACK_SNMP_COMMUNITY: "Idx  Name  Sec\n1  HaIfMibComm9x  ifmib_sec\n",
+        READBACK_SNMP_COMMUNITY: "Idx  Name  Sec\n1  HaIfMibComm9x  ifmibsec\n",
         READBACK_SNMP_GROUP: GROUP_SHOW,
         READBACK_SNMP_ACCESS: ACCESS_SHOW_RW,
     }
@@ -989,8 +995,8 @@ def test_cody_unparseable_listing_redacts_whole_body(community_env: str) -> None
     table = (
         "Index  Community Name     Security Name\n"
         "1      public            none\n"
-        "2      OldSecretComm77    old_sec\n"
-        "3      HaIfMibComm9x      ifmib_sec\n"
+        "2      OldSecretComm77    oldsec\n"
+        "3      HaIfMibComm9x      ifmibsec\n"
     )
     redacted = redact_show_output("show snmp community", table)
     assert SECRET not in redacted
@@ -1026,13 +1032,13 @@ def test_cody_index_as_name_is_not_globally_replaced(community_env: str) -> None
     """Finding 10: do not globally replace a community index that equals a name."""
     listing = (
         "Community Index: 1\n"
-        "Security Name: v1_sec\n"
+        "Security Name: v1sec\n"
         "Storage Type: nonVolatile\n"
         "Row Status: active (since 10:01)\n"
     )
     redacted = redact_community_listing(listing)
     assert "Community Index: 1" in redacted
-    assert "v1_sec" in redacted
+    assert "v1sec" in redacted
     assert "10:01" in redacted
     assert "[REDACTED]" not in redacted or "Community Index: [REDACTED]" not in redacted
 
@@ -1075,7 +1081,7 @@ def test_cody_empty_model_fallback_still_allowed(community_env: str) -> None:
         view_output=VIEW_SHOW_RESTRICTED,
         community=SECRET,
     )
-    assert "ifmib_grp" in status
+    assert "ifmibgrp" in status
 
 
 def test_cody_snmp_tools_disable_session_log(
@@ -1107,11 +1113,11 @@ def test_cody_snmp_tools_disable_session_log(
         patch.object(connection, "send_paged", fake_paged),
         patch.object(server, "send_paged", fake_paged),
     ):
-        server.snmp_community_create("ifmib", "rw", "ifmib_w", dry_run=False)
+        server.snmp_community_create("ifmib", "rw", "ifmibw", dry_run=False)
         assert captured, "the tool must reach the connection layer"
         assert "session_log" not in captured
         captured.clear()
-        server.snmp_write_view_create("ifmib_w", "ifAdminStatus", dry_run=False)
+        server.snmp_write_view_create("ifmibw", "ifAdminStatus", dry_run=False)
         server.snmp_view_create("ifmib", "power-ethernet", dry_run=False)
     assert captured, "the tool must reach the connection layer"
     assert "session_log" not in captured
@@ -1126,8 +1132,8 @@ def test_cody_session_log_redact_handles_wrapped_echo(
     path = tmp_path / "s.log"
     path.write_text(
         "LGS(config)# snmp community name HaIfMibComm9\r\n"
-        "xLongSecret42 security v_sec\r\n"
-        f"LGS(config)# snmp community name {secret} security v_sec\r\n",
+        "xLongSecret42 security vsec\r\n"
+        f"LGS(config)# snmp community name {secret} security vsec\r\n",
         encoding="utf-8",
     )
     path.chmod(0o644)
@@ -1155,8 +1161,8 @@ def test_cody_write_tools_require_enable_flag(
     monkeypatch.delenv("SWITCH_SNMP_WRITE_ENABLED", raising=False)
     with patch("lgs_switch_mcp.server.run_in_session") as run:
         view = snmp_view_create("ifmib", "interfaces", dry_run=False)
-        write_view = snmp_write_view_create("ifmib_w", "ifAdminStatus", dry_run=False)
-        create = snmp_community_create("ifmib", "rw", "ifmib_w", dry_run=False)
+        write_view = snmp_write_view_create("ifmibw", "ifAdminStatus", dry_run=False)
+        create = snmp_community_create("ifmib", "rw", "ifmibw", dry_run=False)
         remove = snmp_community_remove("public", dry_run=False)
         user = snmp_user_remove("noAuthUser", dry_run=False)
     run.assert_not_called()
@@ -1203,11 +1209,13 @@ def test_cody_wrapped_echo_with_prompt_redraw_omits_device_text(
     monkeypatch: pytest.MonkeyPatch, audit_log
 ) -> None:
     """Retest A: a mid-wrap prompt redraw must not leak, and device text is omitted."""
-    secret = "HaIfMibComm9xLong_42"
+    secret = "HaIfMibComm9xLongx42"
     monkeypatch.setenv("SWITCH_SNMP_COMMUNITY", secret)
     cut = len("snmp community name ") + 8
 
     def cfg_wrap(cmds: list[str]) -> str:
+        if "community" not in cmds[-1]:
+            return ""
         line = cmds[-1]
         return (
             f"LGS(config)# {line[:cut]}\r\n"
@@ -1235,11 +1243,13 @@ def test_cody_wrapped_echo_with_ansi_erase_omits_device_text(
     monkeypatch: pytest.MonkeyPatch, audit_log
 ) -> None:
     """Retest A: ANSI erase mid-wrap must not leak, and device text is omitted."""
-    secret = "HaIfMibComm9xLong_42"
+    secret = "HaIfMibComm9xLongx42"
     monkeypatch.setenv("SWITCH_SNMP_COMMUNITY", secret)
     cut = len("snmp community name ") + 8
 
     def cfg_wrap(cmds: list[str]) -> str:
+        if "community" not in cmds[-1]:
+            return ""
         line = cmds[-1]
         return (
             f"LGS(config)# {line[:cut]}\r\n"
@@ -1266,11 +1276,13 @@ def test_cody_wrapped_echo_with_dollar_scroll_omits_device_text(
     monkeypatch: pytest.MonkeyPatch, audit_log
 ) -> None:
     """Retest A: a '$' scroll leftover mid-wrap must not leak, and device text is omitted."""
-    secret = "HaIfMibComm9xLong_42"
+    secret = "HaIfMibComm9xLongx42"
     monkeypatch.setenv("SWITCH_SNMP_COMMUNITY", secret)
     cut = len("snmp community name ") + 8
 
     def cfg_wrap(cmds: list[str]) -> str:
+        if "community" not in cmds[-1]:
+            return ""
         line = cmds[-1]
         return (
             f"LGS(config)# {line[:cut]}\r\n"
@@ -1299,16 +1311,16 @@ def test_cody_redact_secrets_strips_ansi_and_prompt_redraws(
     """Retest A: elsewhere, ANSI and prompt redraws are stripped before redaction."""
     from lgs_switch_mcp.validation import redact_secrets
 
-    secret = "HaIfMibComm9xLong_42"
+    secret = "HaIfMibComm9xLongx42"
     monkeypatch.setenv("SWITCH_SNMP_COMMUNITY", secret)
     cut = 12
     with_prompt = (
         f"snmp community name {secret[:cut]}\r\n"
-        f"LGS(config)# {secret[cut:]} security ifmib_sec\n"
+        f"LGS(config)# {secret[cut:]} security ifmibsec\n"
     )
     with_ansi = (
         f"snmp community name {secret[:cut]}\r\n"
-        f"\x1b[K{secret[cut:]} security ifmib_sec\n"
+        f"\x1b[K{secret[cut:]} security ifmibsec\n"
     )
     for raw in (with_prompt, with_ansi):
         redacted = redact_secrets(raw)
@@ -1407,10 +1419,10 @@ def test_cody_session_log_redacts_community_name_by_label(
         "LGS# show snmp community\n"
         "Community Index: old\n"
         f"Community Name: {foreign}\n"
-        "Security Name: old_sec\n"
+        "Security Name: oldsec\n"
         "------\n"
         f"Community Name: {SECRET}\n"
-        "Security Name: ifmib_sec\n",
+        "Security Name: ifmibsec\n",
         encoding="utf-8",
     )
     monkeypatch.setenv("SWITCH_SESSION_LOG", str(path))
@@ -1422,7 +1434,7 @@ def test_cody_session_log_redacts_community_name_by_label(
     # 0.3.0: index and security name values are masked by the line rules too.
     assert "Community Index: [REDACTED]" in body
     assert "Security Name: [REDACTED]" in body
-    assert "old_sec" not in body
+    assert "oldsec" not in body
     assert "LGS# show snmp community" in body
 
 
@@ -1478,7 +1490,7 @@ def test_cody_show_snmp_community_listing_keeps_hash_and_gt_headers(
         "No# Community Index: 1\n"
         f"Community Name: {SECRET}\n"
         "Status> active\n"
-        "Security Name: ifmib_sec\n"
+        "Security Name: ifmibsec\n"
     )
     out = redact_secrets(listing)
     assert SECRET not in out
@@ -1514,8 +1526,8 @@ def _views(*blocks: str) -> str:
 
 
 WRITE_VIEW_OK = _views(
-    _view_block("ifmib_w", ADMIN_COL, "included"),
-    _view_block("ifmib_w", POE_COL, "included"),
+    _view_block("ifmibw", ADMIN_COL, "included"),
+    _view_block("ifmibw", POE_COL, "included"),
 )
 
 
@@ -1528,11 +1540,11 @@ def _read_view_ifmib() -> str:
 
 
 def test_write_view_command_is_one_include() -> None:
-    assert build_write_view_commands("ifmib_w", ADMIN_COL) == [
-        f"snmp view ifmib_w {ADMIN_COL} included"
+    assert build_write_view_commands("ifmibw", ADMIN_COL) == [
+        f"snmp view ifmibw {ADMIN_COL} included"
     ]
-    assert build_write_view_commands("ifmib_w", POE_COL) == [
-        f"snmp view ifmib_w {POE_COL} included"
+    assert build_write_view_commands("ifmibw", POE_COL) == [
+        f"snmp view ifmibw {POE_COL} included"
     ]
 
 
@@ -1570,9 +1582,9 @@ def test_community_commands_require_split_views() -> None:
     with pytest.raises(ValidationError, match="must differ"):
         build_community_create_commands("ifmib", "rw", SECRET, "IFMIB")
     with pytest.raises(ValidationError, match="only valid with access 'rw'"):
-        build_community_create_commands("ifmib", "ro", SECRET, "ifmib_w")
-    cmds = build_community_create_commands("ifmib", "rw", SECRET, "ifmib_w")
-    assert cmds[1] == "snmp access ifmib_grp v2c read ifmib write ifmib_w notify none"
+        build_community_create_commands("ifmib", "ro", SECRET, "ifmibw")
+    cmds = build_community_create_commands("ifmib", "rw", SECRET, "ifmibw")
+    assert cmds[1] == "snmp access ifmibgrp v2c read ifmib write ifmibw notify none"
 
 
 def test_protected_index_envs_are_gone() -> None:
@@ -1717,40 +1729,40 @@ def test_write_view_in_redy_format_with_wildcard_mask_is_refused() -> None:
 
 
 def test_view_is_write_safe_accepts_columns_only() -> None:
-    ok, note = view_is_write_safe(parse_snmp_viewtree(WRITE_VIEW_OK), "ifmib_w")
+    ok, note = view_is_write_safe(parse_snmp_viewtree(WRITE_VIEW_OK), "ifmibw")
     assert ok, note
-    assert note == f"write view ifmib_w includes only {ADMIN_COL}, {POE_COL}"
+    assert note == f"write view ifmibw includes only {ADMIN_COL}, {POE_COL}"
 
 
 def test_view_is_write_safe_tolerates_old_exclusions() -> None:
     """Exclusions from older builds only narrow the view; they are not required."""
-    listing = _views(WRITE_VIEW_OK, _view_block("ifmib_w", f"{ADMIN_COL}.124", "excluded"))
-    ok, note = view_is_write_safe(parse_snmp_viewtree(listing), "ifmib_w")
+    listing = _views(WRITE_VIEW_OK, _view_block("ifmibw", f"{ADMIN_COL}.124", "excluded"))
+    ok, note = view_is_write_safe(parse_snmp_viewtree(listing), "ifmibw")
     assert ok, note
 
 
 @pytest.mark.parametrize(
     ("listing", "message"),
     [
-        (_views(WRITE_VIEW_OK, _view_block("ifmib_w", "1.3.6.1.2.1.105", "included")),
+        (_views(WRITE_VIEW_OK, _view_block("ifmibw", "1.3.6.1.2.1.105", "included")),
          "whole POWER-ETHERNET-MIB"),
-        (_views(WRITE_VIEW_OK, _view_block("ifmib_w", "1", "included")),
+        (_views(WRITE_VIEW_OK, _view_block("ifmibw", "1", "included")),
          "not allowed in a write view"),
-        (_views(WRITE_VIEW_OK, _view_block("ifmib_w", "1.3.6.1.2.1.2", "included")),
+        (_views(WRITE_VIEW_OK, _view_block("ifmibw", "1.3.6.1.2.1.2", "included")),
          "includes subtree 1.3.6.1.2.1.2, which is not allowed"),
         # An instance written as "included" is not a column.
-        (_views(WRITE_VIEW_OK, _view_block("ifmib_w", f"{POE_COL}.1.10", "included")),
+        (_views(WRITE_VIEW_OK, _view_block("ifmibw", f"{POE_COL}.1.10", "included")),
          "not allowed in a write view"),
-        (_views(WRITE_VIEW_OK, _view_block("ifmib_w", f"{ADMIN_COL}.124", "")),
+        (_views(WRITE_VIEW_OK, _view_block("ifmibw", f"{ADMIN_COL}.124", "")),
          "included/excluded type"),
-        (_view_block("ifmib_w", ADMIN_COL, "included", mask="ff:7f"), "unrecognised mask"),
-        (_view_block("ifmib_w", f"{ADMIN_COL}.124", "excluded"), "no included subtrees"),
-        (_view_block("ifmib_w", "ifTable", "included"), "unrecognised OID format"),
-        (VIEW_SHOW_RESTRICTED.replace("ifmib_w", "other"), "was not found"),
+        (_view_block("ifmibw", ADMIN_COL, "included", mask="ff:7f"), "unrecognised mask"),
+        (_view_block("ifmibw", f"{ADMIN_COL}.124", "excluded"), "no included subtrees"),
+        (_view_block("ifmibw", "ifTable", "included"), "unrecognised OID format"),
+        (VIEW_SHOW_RESTRICTED.replace("ifmibw", "other"), "was not found"),
     ],
 )
 def test_view_is_write_safe_rejects(listing: str, message: str) -> None:
-    ok, note = view_is_write_safe(parse_snmp_viewtree(listing), "ifmib_w")
+    ok, note = view_is_write_safe(parse_snmp_viewtree(listing), "ifmibw")
     assert not ok
     assert message in note
 
@@ -1759,8 +1771,8 @@ def test_view_is_write_safe_rejects(listing: str, message: str) -> None:
     "spelling", ["iso.3.6.1.2.1.105", ".1.3.6.1.2.1.105", "1.3.6.1.2.1.105."]
 )
 def test_whole_poe_mib_in_any_spelling_is_not_write_safe(spelling: str) -> None:
-    listing = _views(WRITE_VIEW_OK, _view_block("ifmib_w", spelling, "included"))
-    ok, note = view_is_write_safe(parse_snmp_viewtree(listing), "ifmib_w")
+    listing = _views(WRITE_VIEW_OK, _view_block("ifmibw", spelling, "included"))
+    ok, note = view_is_write_safe(parse_snmp_viewtree(listing), "ifmibw")
     assert not ok
     assert "whole POWER-ETHERNET-MIB" in note
 
@@ -1822,28 +1834,28 @@ def test_ready_verifies_split(community_env: str) -> None:
         ACCESS_SHOW_RW,
         VIEW_SHOW_WITH_POE,
         expected_read_view="ifmib",
-        expected_write_view="ifmib_w",
+        expected_write_view="ifmibw",
     )
     assert "read view ifmib includes only allow-listed subtrees" in status
     assert "1.3.6.1.2.1.105" in status  # PoE in the read view is fine
-    assert f"write view ifmib_w includes only {ADMIN_COL}" in status
+    assert f"write view ifmibw includes only {ADMIN_COL}" in status
     assert SECRET not in status
 
 
 def test_ready_ro_community(community_env: str) -> None:
-    ro = ACCESS_SHOW_RW.replace("Write View: ifmib_w", "Write View: none")
+    ro = ACCESS_SHOW_RW.replace("Write View: ifmibw", "Write View: none")
     status = _ready(ro, VIEW_SHOW_RESTRICTED, expected_read_view="ifmib")
     assert "read-only" in status
 
 
 def test_ready_refuses_same_read_and_write_view(community_env: str) -> None:
-    same = ACCESS_SHOW_RW.replace("Write View: ifmib_w", "Write View: IFMIB")
+    same = ACCESS_SHOW_RW.replace("Write View: ifmibw", "Write View: IFMIB")
     with pytest.raises(ValidationError, match="same view for read and write"):
         _ready(same, VIEW_SHOW_RESTRICTED)
 
 
 def test_ready_refuses_write_view_with_poe_mib(community_env: str) -> None:
-    poe = _views(VIEW_SHOW_RESTRICTED, _view_block("ifmib_w", "1.3.6.1.2.1.105", "included"))
+    poe = _views(VIEW_SHOW_RESTRICTED, _view_block("ifmibw", "1.3.6.1.2.1.105", "included"))
     with pytest.raises(ValidationError, match="POWER-ETHERNET-MIB"):
         _ready(ACCESS_SHOW_RW, poe)
 
@@ -1863,7 +1875,7 @@ def test_ready_expected_views_are_exact(community_env: str) -> None:
             ACCESS_SHOW_RW,
             VIEW_SHOW_RESTRICTED,
             expected_read_view="IFMIB",
-            expected_write_view="ifmib_w",
+            expected_write_view="ifmibw",
         )
 
 
@@ -1887,7 +1899,7 @@ def test_snmp_write_view_create_refuses_whole_subtrees(subtree: str) -> None:
     from lgs_switch_mcp.server import snmp_write_view_create
 
     with patch("lgs_switch_mcp.server.run_in_session") as run:
-        result = snmp_write_view_create("ifmib_w", subtree, dry_run=False)
+        result = snmp_write_view_create("ifmibw", subtree, dry_run=False)
     run.assert_not_called()
     assert result.startswith("Rejected:")
     assert "not allowed in a write view" in result
@@ -1911,7 +1923,7 @@ def test_snmp_write_view_create_requires_write_flag(monkeypatch: pytest.MonkeyPa
 
     monkeypatch.delenv("SWITCH_SNMP_WRITE_ENABLED")
     with patch("lgs_switch_mcp.server.run_in_session") as run:
-        result = snmp_write_view_create("ifmib_w", "pethPsePortAdminEnable", dry_run=False)
+        result = snmp_write_view_create("ifmibw", "pethPsePortAdminEnable", dry_run=False)
     run.assert_not_called()
     assert result.startswith("Rejected:")
     assert "SWITCH_SNMP_WRITE_ENABLED" in result
@@ -1951,16 +1963,16 @@ def test_snmp_view_create_poe_allowed_on_read_view() -> None:
     assert "Read-back check: view ifmib includes 1.3.6.1.2.1.105" in result
 
 
-UNBOUND_ACCESS = ACCESS_SHOW_RW.replace("Write View: ifmib_w", "Write View: none")
+UNBOUND_ACCESS = ACCESS_SHOW_RW.replace("Write View: ifmibw", "Write View: none")
 
 
 @pytest.mark.parametrize(
     ("view", "access", "views", "message"),
     [
-        ("ifmib_w", ACCESS_SHOW_RW, VIEW_SHOW_RESTRICTED, "is used as a write view"),
-        ("IFMIB_W", ACCESS_SHOW_RW, VIEW_SHOW_RESTRICTED, "is used as a write view"),
+        ("ifmibw", ACCESS_SHOW_RW, VIEW_SHOW_RESTRICTED, "is used as a write view"),
+        ("IFMIBW", ACCESS_SHOW_RW, VIEW_SHOW_RESTRICTED, "is used as a write view"),
         # Not bound yet, but it holds a writable column.
-        ("ifmib_w", UNBOUND_ACCESS, VIEW_SHOW_RESTRICTED, "so it is a write view"),
+        ("ifmibw", UNBOUND_ACCESS, VIEW_SHOW_RESTRICTED, "so it is a write view"),
         # Not bound yet, but it holds an excluded entry.
         (
             "pw",
@@ -1997,13 +2009,13 @@ def test_snmp_community_create_rw_split_and_redaction(
     sent: list[list[str]] = []
     session = _fake_snmp_session(_rw_listing(VIEW_SHOW_WITH_POE), sent)
     with patch("lgs_switch_mcp.server.run_in_session", side_effect=session):
-        result = snmp_community_create("ifmib", "rw", "ifmib_w", dry_run=False)
-    assert len(sent) == 1
-    assert sent[0][1] == "snmp access ifmib_grp v2c read ifmib write ifmib_w notify none"
-    assert sent[0][2] == f"snmp community name {SECRET} security ifmib_sec"
+        result = snmp_community_create("ifmib", "rw", "ifmibw", dry_run=False)
+    assert len(sent) == 3
+    assert sent[1] == ["snmp access ifmibgrp v2c read ifmib write ifmibw notify none"]
+    assert sent[2] == [f"snmp community name {SECRET} security ifmibsec"]
     assert not _secret_in(result, SECRET)
-    assert "snmp community name [REDACTED] security ifmib_sec" in result
-    assert f"write view ifmib_w includes only {ADMIN_COL}" in result
+    assert "snmp community name [REDACTED] security ifmibsec" in result
+    assert f"write view ifmibw includes only {ADMIN_COL}" in result
     assert not _secret_in(audit_log.read_text(encoding="utf-8"), SECRET)
 
 
@@ -2016,8 +2028,8 @@ def test_snmp_community_create_rw_with_poe_write_view(community_env: str) -> Non
         "lgs_switch_mcp.server.run_in_session",
         side_effect=_fake_snmp_session(listing, sent),
     ):
-        result = snmp_community_create("ifmib", "rw", "ifmib_w", dry_run=False)
-    assert len(sent) == 1
+        result = snmp_community_create("ifmib", "rw", "ifmibw", dry_run=False)
+    assert len(sent) == 3
     assert f"includes only {ADMIN_COL}, {POE_COL}" in result
     assert not _secret_in(result, SECRET)
 
@@ -2027,7 +2039,7 @@ def test_snmp_community_create_rw_with_poe_write_view(community_env: str) -> Non
     [
         (("ifmib", "rw"), "separate write_view"),
         (("ifmib", "rw", "ifmib"), "must differ"),
-        (("ifmib", "ro", "ifmib_w"), "only valid with access 'rw'"),
+        (("ifmib", "ro", "ifmibw"), "only valid with access 'rw'"),
         (("ifmib", "rw", "bad name"), "Invalid SNMP write view name"),
     ],
 )
@@ -2047,11 +2059,11 @@ def test_snmp_community_create_rejects_bad_view_args(
 @pytest.mark.parametrize(
     ("listing", "message"),
     [
-        (_views(VIEW_SHOW_RESTRICTED, _view_block("ifmib_w", "1.3.6.1.2.1.105", "included")),
+        (_views(VIEW_SHOW_RESTRICTED, _view_block("ifmibw", "1.3.6.1.2.1.105", "included")),
          "POWER-ETHERNET-MIB"),
-        (_views(VIEW_SHOW_RESTRICTED, _view_block("ifmib_w", ALIAS_COL, "included", "ff:00")),
+        (_views(VIEW_SHOW_RESTRICTED, _view_block("ifmibw", ALIAS_COL, "included", "ff:00")),
          "unrecognised mask"),
-        (VIEW_SHOW_RESTRICTED.replace("ifmib_w", "zzz"), "was not found"),
+        (VIEW_SHOW_RESTRICTED.replace("ifmibw", "zzz"), "was not found"),
     ],
 )
 def test_snmp_community_create_rw_prechecks_write_view(
@@ -2062,7 +2074,7 @@ def test_snmp_community_create_rw_prechecks_write_view(
     sent: list[list[str]] = []
     session = _fake_snmp_session(_rw_listing(listing), sent)
     with patch("lgs_switch_mcp.server.run_in_session", side_effect=session):
-        result = snmp_community_create("ifmib", "rw", "ifmib_w", dry_run=False)
+        result = snmp_community_create("ifmib", "rw", "ifmibw", dry_run=False)
     assert sent == []
     assert result.startswith("Rejected:")
     assert message in result
@@ -2076,15 +2088,15 @@ def test_snmp_community_create_rw_access_mismatch_is_verification_failed(
     from lgs_switch_mcp.server import snmp_community_create
 
     listing = _rw_listing(VIEW_SHOW_RESTRICTED)
-    # The device bound the community with write none instead of ifmib_w.
+    # The device bound the community with write none instead of ifmibw.
     listing[READBACK_SNMP_ACCESS] = UNBOUND_ACCESS
     sent: list[list[str]] = []
     with patch(
         "lgs_switch_mcp.server.run_in_session",
         side_effect=_fake_snmp_session(listing, sent),
     ):
-        result = snmp_community_create("ifmib", "rw", "ifmib_w", dry_run=False)
-    assert len(sent) == 1
+        result = snmp_community_create("ifmib", "rw", "ifmibw", dry_run=False)
+    assert len(sent) == 3
     assert result.startswith("Error: Configuration was sent, verification failed:")
     assert "does not use the requested views" in result
     assert SECRET not in result
@@ -2120,7 +2132,7 @@ def test_view_is_write_safe_refuses_case_merge(name: str) -> None:
 
 def test_view_checks_are_case_sensitive() -> None:
     views = parse_snmp_viewtree(WRITE_VIEW_OK)
-    ok, note = view_is_write_safe(views, "IFMIB_W")
+    ok, note = view_is_write_safe(views, "IFMIBW")
     assert not ok
     assert "differs only in letter case" in note
     ok, note = view_is_restricted(parse_snmp_viewtree(VIEW_SHOW_RESTRICTED), "IFMIB")
@@ -2748,7 +2760,7 @@ _FOREIGN_COMMUNITY_SHOW = (
     + "------------------------------\n"
     + "Community Index: old\n"
     + f"Community Name: {_FOREIGN_COMMUNITY}\n"
-    + "Security Name: old_sec\n"
+    + "Security Name: oldsec\n"
 )
 
 
@@ -2929,3 +2941,117 @@ def test_send_paged_timeout_keeps_redacted_last_line_for_other_shows(
     assert "uplink" in msg
     assert not _secret_in(msg, SECRET)
     assert "[REDACTED]" in msg
+
+
+# ---------------------------------------------------------------------------
+# Names without underscore, step-by-step community create
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("tool", "args"),
+    [
+        ("snmp_view_create", ("ha_read", "interfaces")),
+        ("snmp_write_view_create", ("ha_write", "ifAdminStatus")),
+        ("snmp_community_create", ("ha_read", "ro")),
+        ("snmp_community_create", ("haread", "rw", "ha_write")),
+    ],
+)
+def test_snmp_names_reject_underscore(
+    community_env: str, tool: str, args: tuple[str, ...]
+) -> None:
+    from lgs_switch_mcp import server
+
+    with patch("lgs_switch_mcp.server.run_in_session") as run:
+        result = getattr(server, tool)(*args, dry_run=False)
+    run.assert_not_called()
+    assert result.startswith("Rejected:")
+    assert "the switch rejects underscores" in result
+
+
+def test_snmp_community_create_refuses_underscore_community(
+    monkeypatch: pytest.MonkeyPatch, audit_log
+) -> None:
+    from lgs_switch_mcp.server import snmp_community_create
+
+    secret = "Made_Up_Value42"
+    monkeypatch.setenv("SWITCH_SNMP_COMMUNITY", secret)
+    with patch("lgs_switch_mcp.server.run_in_session") as run:
+        result = snmp_community_create("ifmib", "ro", dry_run=False)
+    run.assert_not_called()
+    assert result.startswith("Rejected:")
+    assert "underscore" in result
+    assert not _secret_in(result, secret)
+    assert not _secret_in(audit_log.read_text(encoding="utf-8"), secret)
+    assert redact_secrets(f"echo {secret}") == "echo [REDACTED]"
+
+
+@pytest.mark.parametrize("failing", [1, 2, 3])
+def test_snmp_community_create_stops_at_failed_step(
+    community_env: str, audit_log, failing: int
+) -> None:
+    sent: list[str] = []
+
+    def cfg(cmds: list[str]) -> str:
+        sent.extend(cmds)
+        return "% Invalid Input" if len(sent) == failing else ""
+
+    result = _run_snmp_tool(
+        "snmp_community_create",
+        _FakeConn(cfg),
+        {READBACK_SNMP_VIEW: VIEW_SHOW_RESTRICTED},
+        "ifmib",
+        "ro",
+    )
+    steps = build_community_create_commands("ifmib", "ro", "[REDACTED]")
+    assert len(sent) == failing
+    assert result.startswith("Error: ")
+    assert f"Step {failing} of 3 failed: {steps[failing - 1]}." in result
+    assert "No later step was sent." in result
+    if failing == 1:
+        assert "No step was sent without an error before it." in result
+        assert "Entries may be left" not in result
+    else:
+        assert "Sent without an error before it: step 1 (" in result
+        assert "show snmp group access" in result
+    assert ("% Invalid Input" in result) == (failing < 3)
+    assert not _secret_in(result, SECRET)
+    assert not _secret_in(audit_log.read_text(encoding="utf-8"), SECRET)
+
+
+def test_snmp_community_create_step_timeout_does_not_leak(
+    community_env: str, audit_log
+) -> None:
+    from netmiko.exceptions import ReadTimeout
+
+    def cfg(cmds: list[str]) -> str:
+        if "community" in cmds[-1]:
+            raise ReadTimeout(f"Pattern not detected: {cmds[-1]!r} in output.")
+        return ""
+
+    result = _run_snmp_tool(
+        "snmp_community_create",
+        _FakeConn(cfg),
+        {READBACK_SNMP_VIEW: VIEW_SHOW_RESTRICTED},
+        "ifmib",
+        "ro",
+    )
+    assert "Step 3 of 3 failed" in result
+    assert "ReadTimeout" in result
+    assert "Pattern not detected" not in result
+    assert not _secret_in(result, SECRET)
+    assert not _secret_in(audit_log.read_text(encoding="utf-8"), SECRET)
+
+
+def test_snmp_community_create_dry_run_lists_all_steps(community_env: str) -> None:
+    from lgs_switch_mcp.server import snmp_community_create
+
+    sent: list[list[str]] = []
+    session = _fake_snmp_session({READBACK_SNMP_VIEW: VIEW_SHOW_RESTRICTED}, sent)
+    with patch("lgs_switch_mcp.server.run_in_session", side_effect=session):
+        result = snmp_community_create("ifmib", "ro")
+    commands = json.loads(result[result.index("{") : result.rindex("}") + 1])["commands"]
+    assert commands == build_community_create_commands("ifmib", "ro", "[REDACTED]")
+    assert len(commands) == 3
+    assert not any("_" in command for command in commands)
+    assert sent == []
