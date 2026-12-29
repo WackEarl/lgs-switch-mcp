@@ -933,7 +933,7 @@ def test_cody_wrapped_echo_does_not_leak(monkeypatch: pytest.MonkeyPatch, audit_
     assert secret[:12] not in result
     assert secret[12:] not in result
     assert "device output is omitted" in result
-    assert "Invalid input" not in result
+    assert "Invalid input" in result
     assert not _secret_in(audit_log.read_text(encoding="utf-8"), secret)
 
 
@@ -960,7 +960,7 @@ def test_cody_wrapped_echo_at_column_60(monkeypatch: pytest.MonkeyPatch) -> None
     frag = secret[60 - len("snmp community name ") :] if 60 > len("snmp community name ") else secret
     assert frag not in result or frag == ""
     assert "device output is omitted" in result
-    assert "Invalid input" not in result
+    assert "Invalid input" in result
 
 
 def test_cody_short_invalid_env_does_not_mangle_output(
@@ -1261,7 +1261,7 @@ def test_cody_wrapped_echo_with_prompt_redraw_omits_device_text(
     assert secret[:8] not in result
     assert secret[8:] not in result
     assert "device output is omitted" in result
-    assert "Invalid input" not in result
+    assert "Invalid input" in result
     assert "LGS(config)" not in result
     assert not _secret_in(audit_log.read_text(encoding="utf-8"), secret)
 
@@ -1295,7 +1295,7 @@ def test_cody_wrapped_echo_with_ansi_erase_omits_device_text(
     assert secret[:8] not in result
     assert secret[8:] not in result
     assert "device output is omitted" in result
-    assert "Invalid input" not in result
+    assert "Invalid input" in result
     assert not _secret_in(audit_log.read_text(encoding="utf-8"), secret)
 
 
@@ -1328,7 +1328,7 @@ def test_cody_wrapped_echo_with_dollar_scroll_omits_device_text(
     assert secret[:8] not in result
     assert secret[8:] not in result
     assert "device output is omitted" in result
-    assert "Invalid input" not in result
+    assert "Invalid input" in result
     assert not _secret_in(audit_log.read_text(encoding="utf-8"), secret)
 
 
@@ -3045,7 +3045,7 @@ def test_snmp_community_create_stops_at_failed_step(
         assert "Sent without an error before it: step 1 (" in result
     assert ("Entries may be left" in result) == (failing > 2)
     assert ("The SNMP user ifmibsec is not on the switch." in result) == (failing <= 2)
-    assert ("% Invalid Input" in result) == (failing < 4)
+    assert "% Invalid Input" in result
     assert not _secret_in(result, SECRET)
     assert not _secret_in(audit_log.read_text(encoding="utf-8"), SECRET)
 
@@ -3289,3 +3289,89 @@ def test_snmp_community_create_dry_run_lists_all_steps(
     assert (USER_CMD in commands) is (steps == 4)
     assert switch.sent == []
     _assert_no_secret(result, audit_log)
+
+
+REJECTION_SECRET = "HaIfMibComm9xLongx42"
+MARKER_MESSAGE = "% Invalid input detected at '^' marker."
+
+
+@pytest.mark.parametrize(
+    ("output", "expected"),
+    [
+        (
+            (
+                "sw(config)# snmp community name HaIfMibC\r\n"
+                "omm9xLongx42 security ifmibsec\r\n"
+                f"{MARKER_MESSAGE}\r\nsw(config)#"
+            ),
+            MARKER_MESSAGE,
+        ),
+        ("LGS328PC(config)#% Invalid Input", "% Invalid Input"),
+        (f"% Name {REJECTION_SECRET} already exists", "% Name [REDACTED] already exists"),
+        ("% mibcomm bad", None),
+        ("% Incomplete command", "% Incomplete command"),
+        ("% Entry 'foo9' does NOT exist", "% Entry [REDACTED] does NOT exist"),
+        ("name HaIfMibComm9x % Wrong value", "% Wrong value"),
+        ("Error: nope", None),
+        (
+            "% Name HaI\r\nfMibComm9xLongx42 exists",
+            "% Name [REDACTED]",
+        ),
+        ("% Name H.", "% Name [REDACTED]"),
+    ],
+)
+def test_safe_rejection_message(output: str, expected: str | None) -> None:
+    from lgs_switch_mcp.validation import safe_rejection_message
+
+    commands = [f"snmp community name {REJECTION_SECRET} security ifmibsec"]
+    assert safe_rejection_message(output, commands) == expected
+
+
+def test_safe_rejection_message_keeps_fixed_phrase_with_short_overlap() -> None:
+    from lgs_switch_mcp.validation import safe_rejection_message
+
+    commands = ["snmp community name Zatxqwvkz7 security ifmibsec"]
+    assert safe_rejection_message(MARKER_MESSAGE, commands) == MARKER_MESSAGE
+
+
+def _reject_community_step(
+    monkeypatch: pytest.MonkeyPatch, device_message: str
+) -> str:
+    monkeypatch.setenv("SWITCH_SNMP_COMMUNITY", REJECTION_SECRET)
+
+    def cfg(cmds: list[str]) -> str:
+        if "community" not in cmds[-1]:
+            return ""
+        return f"sw(config)# {cmds[-1]}\r\n{device_message}\r\nsw(config)#"
+
+    return _run_snmp_tool(
+        "snmp_community_create",
+        _FakeConn(cfg),
+        {READBACK_SNMP_VIEW: VIEW_SHOW_RESTRICTED},
+        "ifmib",
+        "ro",
+    )
+
+
+def test_community_rejection_shows_device_message(
+    community_env: str, audit_log, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result = _reject_community_step(monkeypatch, "% Invalid input")
+    audit = audit_log.read_text(encoding="utf-8")
+    for text in (result, audit):
+        assert "Device message: % Invalid input (" in text
+        assert not _secret_in(text, REJECTION_SECRET)
+
+
+def test_community_rejection_stays_hidden_without_safe_message(
+    community_env: str, audit_log, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result = _reject_community_step(monkeypatch, "% mibcomm bad")
+    audit = audit_log.read_text(encoding="utf-8")
+    assert (
+        "Device rejected the configuration sequence. The device output is "
+        "omitted because the sequence may include a community string."
+    ) in result
+    for text in (result, audit):
+        assert "mibcomm" not in text
+        assert not _secret_in(text, REJECTION_SECRET)

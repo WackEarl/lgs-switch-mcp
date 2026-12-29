@@ -29,6 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and names the failed step. A user it tried to create is removed again if
   the user or group step fails; nothing else is rolled back. It also reads
   the "Security Name" field of `show snmp group`. Not live-confirmed.
+- A rejected SNMP community command now names the filtered `%` message of the
+  device; the rest of the device output stays omitted.
 
 ### Changed
 

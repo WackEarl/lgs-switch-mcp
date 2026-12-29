@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import os
 import re
 from collections.abc import Sequence
@@ -533,6 +534,72 @@ def _line_without_prompt(line: str) -> str:
 def _normalize_echo(text: str) -> str:
     """Drop double quotes, collapse whitespace, and strip for echo compares."""
     return " ".join(text.replace('"', "").split())
+
+
+# Device words that may be quoted back: letters (hyphenated), one trailing
+# punctuation mark, or the "^" marker. Anything else could be part of a value.
+_SAFE_WORD_RE = re.compile(r"[A-Za-z]+(?:-[A-Za-z]+)*[.,:;!]?|\^|'\^'")
+# Fixed CLI phrases reveal nothing, even if a value happens to share letters.
+_FIXED_REJECTIONS = frozenset(
+    {
+        "invalid input",
+        "invalid input detected",
+        "invalid input detected at '^' marker",
+        "incomplete command",
+        "ambiguous command",
+    }
+)
+_MAX_REJECTION_WORDS = 20
+_SECRET_PIECE = 4
+
+
+def _letters_and_digits(text: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", text.lower())
+
+
+def safe_rejection_message(text: str, commands: Sequence[str]) -> str | None:
+    """The device's "%" message with every doubtful part removed, or None.
+
+    Only the first line with "%" counts, and only what follows the "%".
+    Words outside ``_SAFE_WORD_RE`` become ``[REDACTED]``. Unless the message
+    is a fixed CLI phrase, it is dropped as a whole when it shares 4
+    consecutive characters with a value after ``name`` or ``index`` in
+    ``commands``; shorter words (1 to 3 letters or digits) that occur in such
+    a value become ``[REDACTED]`` too, as a wrapped line can end inside it.
+    """
+    for line in text.splitlines():
+        cleaned = strip_controls(line)
+        if "%" in cleaned:
+            break
+    else:
+        return None
+    words = [
+        word if _SAFE_WORD_RE.fullmatch(word) else REDACTED_COMMUNITY
+        for word in cleaned.split("%", 1)[1].split()[:_MAX_REJECTION_WORDS]
+    ]
+    if not words:
+        return None
+    message = " ".join(words)
+    if message.lower().rstrip(".") not in _FIXED_REJECTIONS:
+        secrets = [
+            _letters_and_digits(value)
+            for command in commands
+            for keyword, value in itertools.pairwise(command.split())
+            if keyword.lower() in ("name", "index")
+        ]
+        shown = _letters_and_digits(message.replace(REDACTED_COMMUNITY, ""))
+        for secret in secrets:
+            if any(
+                secret[start : start + _SECRET_PIECE] in shown
+                for start in range(len(secret) - _SECRET_PIECE + 1)
+            ):
+                return None
+        for index, word in enumerate(words):
+            piece = _letters_and_digits(word)
+            if 0 < len(piece) < _SECRET_PIECE and any(piece in s for s in secrets):
+                words[index] = REDACTED_COMMUNITY
+        message = " ".join(words)
+    return f"% {message}"
 
 
 def config_output_is_error(output: str, *, commands: Sequence[str]) -> bool:
