@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   fits the device (a dump takes about 3 minutes on an LGS328PC) instead of
   "about 30 s", and it and the README say that other switch calls may answer
   `Switch session busy` in the meantime.
+- `config_read` and `config_backup` report the same sha256 for the same
+  content, also when the switch output ends without a newline.
 - `snmp_community_create` no longer sends names with an underscore, which
   the switch rejects: the group and security names are now `<view>grp` and
   `<view>sec`. It sends its three commands one at a time, stops at the first
