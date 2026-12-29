@@ -3299,8 +3299,11 @@ MARKER_MESSAGE = "% Invalid input detected at '^' marker."
     ("output", "expected"),
     [
         (
-            "sw(config)# snmp community name HaIfMibC\r\nomm9xLongx42 security "
-            f"ifmibsec\r\n{MARKER_MESSAGE}\r\nsw(config)#",
+            (
+                "sw(config)# snmp community name HaIfMibC\r\n"
+                "omm9xLongx42 security ifmibsec\r\n"
+                f"{MARKER_MESSAGE}\r\nsw(config)#"
+            ),
             MARKER_MESSAGE,
         ),
         ("LGS328PC(config)#% Invalid Input", "% Invalid Input"),

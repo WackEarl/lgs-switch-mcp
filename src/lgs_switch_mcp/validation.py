@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import os
 import re
 from collections.abc import Sequence
@@ -582,7 +583,7 @@ def safe_rejection_message(text: str, commands: Sequence[str]) -> str | None:
         shown = _letters_and_digits(message.replace(REDACTED_COMMUNITY, ""))
         for command in commands:
             tokens = command.split()
-            for keyword, value in zip(tokens, tokens[1:]):
+            for keyword, value in itertools.pairwise(tokens):
                 if keyword.lower() not in ("name", "index"):
                     continue
                 secret = _letters_and_digits(value)
