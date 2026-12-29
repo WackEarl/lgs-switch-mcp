@@ -14,9 +14,11 @@ and the same allow/deny list format (`commands.yml`). Configuration tools send
 only fixed command sequences built by this wrapper; the model never supplies
 free-form config. See [Credits](#credits).
 
-**This is 0.4.2**, a fix so write tools read the running-config before a
-change through the background dump instead of inside the write session
-(in #21). 0.4.1 fixed the same hang in `save_config` (in #19). 0.4.0
+**This is 0.4.3**, a fix so `snmp_community_create` sends names the switch
+accepts and stops at the first rejected step (in #24), and SNMP tools check
+their arguments before the running-config dump (in #26). 0.4.2 moved the
+running-config read of write tools to the background dump (in #21). 0.4.1
+fixed the same hang in `save_config` (in #19). 0.4.0
 renamed the package and GitHub repository to `lgs-switch-mcp`, added
 GitHub Actions CI, and credited upstream. The 0.3.2 session handling is
 included (see
@@ -47,7 +49,7 @@ The intended way to run this server is the packaged entrypoint, pinned to a
 tag:
 
 ```bash
-uvx --from git+https://github.com/WackEarl/lgs-switch-mcp@v0.4.2 lgs-switch-mcp
+uvx --from git+https://github.com/WackEarl/lgs-switch-mcp@v0.4.3 lgs-switch-mcp
 ```
 
 From a local checkout:
@@ -70,7 +72,7 @@ A compatibility shim, `lgs_mcp.py`, exists only for the older hub invocation
 implementation: it imports `lgs_switch_mcp` (the previous
 `netmiko_mcp_linksys` import still works as a deprecated alias). Prefer the
 `uvx --from ... lgs-switch-mcp` entry above. If you must keep the old
-command, add `--with git+https://github.com/WackEarl/lgs-switch-mcp@v0.4.2`
+command, add `--with git+https://github.com/WackEarl/lgs-switch-mcp@v0.4.3`
 so the package is installed in that environment.
 
 ## Environment variables
@@ -116,7 +118,7 @@ until the community-create syntax has been confirmed live; only then set it to `
 hub env (shown below as the value to use after that confirmation). Fill `SWITCH_PROTECTED_PORTS` after the first read test —
 until it is set to a valid list, disable and PoE-off are refused.
 
-The snippet below is the current production pin (`@v0.4.2` and the new
+The snippet below is the current production pin (`@v0.4.3` and the new
 command name). The previous command `netmiko-mcp-linksys` remains a
 deprecated alias.
 
@@ -126,7 +128,7 @@ deprecated alias.
     "command": "uvx",
     "args": [
       "--python", "3.12",
-      "--from", "git+https://github.com/WackEarl/lgs-switch-mcp@v0.4.2",
+      "--from", "git+https://github.com/WackEarl/lgs-switch-mcp@v0.4.3",
       "lgs-switch-mcp"
     ],
     "env": {

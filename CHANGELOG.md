@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.3] - 2026-12-29
+
 ### Fixed
 
 - The `Pending:` answer of a slow running-config dump names a wait time that
