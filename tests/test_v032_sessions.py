@@ -24,6 +24,7 @@ from lgs_switch_mcp.connection import (
     send_paged,
     session,
 )
+from lgs_switch_mcp.errors import SessionStop
 from lgs_switch_mcp.validation import ValidationError
 
 PROMPT = "LGS328PC#"
@@ -508,3 +509,41 @@ def test_breaker_state_file_is_plain_json(tmp_path: Any, monkeypatch: pytest.Mon
     json.dumps(data)
     connection._BREAKER.success()
     assert not configstore.read_state(connection.BREAKER_STATE)
+
+
+# ------------------------------------------------ deliberate end of a session
+
+
+def test_snmp_dry_run_does_not_open_the_cooldown(monkeypatch: pytest.MonkeyPatch) -> None:
+    from lgs_switch_mcp import server
+
+    monkeypatch.setenv("SWITCH_COOLDOWN_BASE", "30")
+    conn = FakeConn()
+
+    def impl() -> str:
+        return connection.run_in_session(
+            lambda c: server._snmp_send(c, ["snmp view ifmib interfaces included"])
+        )
+
+    with connects(conn):
+        result = server._snmp_call("snmp_view_create", {}, True, impl)
+    assert '"dry_run": true' in result
+    assert "\x03" not in conn.writes
+    assert connection._BREAKER.failures == 0
+    with connects(FakeConn()):
+        assert run_show("show clock") == "output of show clock"
+
+
+def test_session_stop_on_a_dirty_channel_still_counts(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SWITCH_COOLDOWN_BASE", "30")
+    with connects(FakeConn()), pytest.raises(SessionStop), session() as conn:
+        connection._mark_dirty(conn)
+        raise SessionStop
+    assert connection._BREAKER.failures == 1
+
+
+def test_interrupt_still_opens_the_cooldown(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SWITCH_COOLDOWN_BASE", "30")
+    with connects(FakeConn()), pytest.raises(KeyboardInterrupt), session():
+        raise KeyboardInterrupt
+    assert connection._BREAKER.failures == 1

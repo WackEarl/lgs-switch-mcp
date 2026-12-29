@@ -46,6 +46,7 @@ from lgs_switch_mcp.connection import (
     send_paged_redacted,
     session_log_path,
 )
+from lgs_switch_mcp.errors import SessionStop
 from lgs_switch_mcp.snmp_cli import (
     CLI_SOURCE,
     POE_SUBTREE,
@@ -581,11 +582,12 @@ class _SnmpStepError(SwitchConnectionError):
         self.index = index
 
 
-class _DryRunStop(BaseException):
+class _DryRunStop(SessionStop):
     """Raised by _snmp_send in a dry run, before anything is sent.
 
-    BaseException, so the generic ``except Exception`` rollback handlers in
-    the SNMP tools do not catch it; the session still closes (finally)."""
+    A SessionStop (BaseException), so the generic ``except Exception``
+    rollback handlers in the SNMP tools do not catch it; the session ends
+    cleanly and no cooldown starts."""
 
     def __init__(self, commands: list[str]) -> None:
         super().__init__("dry run")

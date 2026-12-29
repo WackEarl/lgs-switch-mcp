@@ -34,7 +34,11 @@ from lgs_switch_mcp.commands import (
     build_description_commands,
     build_poe_commands,
 )
-from lgs_switch_mcp.errors import SwitchConnectionError, wrap_transport_error
+from lgs_switch_mcp.errors import (
+    SessionStop,
+    SwitchConnectionError,
+    wrap_transport_error,
+)
 from lgs_switch_mcp.parser import (
     MAX_PAGES,
     PAGE_BREAK,
@@ -837,6 +841,9 @@ def session(*, enable_session_log: bool = True, bypass_cooldown: bool = False) -
         try:
             yield conn
             clean = not _is_dirty(conn)
+        except SessionStop:
+            clean = not _is_dirty(conn)
+            raise
         except ValidationError:
             raise
         except SwitchConnectionError:

@@ -14,6 +14,15 @@ class SwitchConnectionError(RuntimeError):
     """
 
 
+class SessionStop(BaseException):
+    """Deliberate end of a session callback, between two commands.
+
+    The channel is not left mid-command, so ``session()`` treats it as a
+    clean end. BaseException, so ``except Exception`` handlers do not
+    catch it.
+    """
+
+
 def wrap_transport_error(
     exc: BaseException,
     message: str | None = None,
