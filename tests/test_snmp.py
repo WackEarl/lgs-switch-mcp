@@ -3313,6 +3313,11 @@ MARKER_MESSAGE = "% Invalid input detected at '^' marker."
         ("% Entry 'foo9' does NOT exist", "% Entry [REDACTED] does NOT exist"),
         ("name HaIfMibComm9x % Wrong value", "% Wrong value"),
         ("Error: nope", None),
+        (
+            "% Name HaI\r\nfMibComm9xLongx42 exists",
+            "% Name [REDACTED]",
+        ),
+        ("% Name H.", "% Name [REDACTED]"),
     ],
 )
 def test_safe_rejection_message(output: str, expected: str | None) -> None:
@@ -3320,6 +3325,13 @@ def test_safe_rejection_message(output: str, expected: str | None) -> None:
 
     commands = [f"snmp community name {REJECTION_SECRET} security ifmibsec"]
     assert safe_rejection_message(output, commands) == expected
+
+
+def test_safe_rejection_message_keeps_fixed_phrase_with_short_overlap() -> None:
+    from lgs_switch_mcp.validation import safe_rejection_message
+
+    commands = ["snmp community name Zatxqwvkz7 security ifmibsec"]
+    assert safe_rejection_message(MARKER_MESSAGE, commands) == MARKER_MESSAGE
 
 
 def _reject_community_step(

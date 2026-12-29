@@ -564,7 +564,8 @@ def safe_rejection_message(text: str, commands: Sequence[str]) -> str | None:
     Words outside ``_SAFE_WORD_RE`` become ``[REDACTED]``. Unless the message
     is a fixed CLI phrase, it is dropped as a whole when it shares 4
     consecutive characters with a value after ``name`` or ``index`` in
-    ``commands``.
+    ``commands``; shorter words (1 to 3 letters or digits) that occur in such
+    a value become ``[REDACTED]`` too, as a wrapped line can end inside it.
     """
     for line in text.splitlines():
         cleaned = strip_controls(line)
@@ -580,18 +581,24 @@ def safe_rejection_message(text: str, commands: Sequence[str]) -> str | None:
         return None
     message = " ".join(words)
     if message.lower().rstrip(".") not in _FIXED_REJECTIONS:
+        secrets = [
+            _letters_and_digits(value)
+            for command in commands
+            for keyword, value in itertools.pairwise(command.split())
+            if keyword.lower() in ("name", "index")
+        ]
         shown = _letters_and_digits(message.replace(REDACTED_COMMUNITY, ""))
-        for command in commands:
-            tokens = command.split()
-            for keyword, value in itertools.pairwise(tokens):
-                if keyword.lower() not in ("name", "index"):
-                    continue
-                secret = _letters_and_digits(value)
-                if any(
-                    secret[start : start + _SECRET_PIECE] in shown
-                    for start in range(len(secret) - _SECRET_PIECE + 1)
-                ):
-                    return None
+        for secret in secrets:
+            if any(
+                secret[start : start + _SECRET_PIECE] in shown
+                for start in range(len(secret) - _SECRET_PIECE + 1)
+            ):
+                return None
+        for index, word in enumerate(words):
+            piece = _letters_and_digits(word)
+            if 0 < len(piece) < _SECRET_PIECE and any(piece in s for s in secrets):
+                words[index] = REDACTED_COMMUNITY
+        message = " ".join(words)
     return f"% {message}"
 
 
