@@ -535,6 +535,65 @@ def _normalize_echo(text: str) -> str:
     return " ".join(text.replace('"', "").split())
 
 
+# Device words that may be quoted back: letters (hyphenated), one trailing
+# punctuation mark, or the "^" marker. Anything else could be part of a value.
+_SAFE_WORD_RE = re.compile(r"[A-Za-z]+(?:-[A-Za-z]+)*[.,:;!]?|\^|'\^'")
+# Fixed CLI phrases reveal nothing, even if a value happens to share letters.
+_FIXED_REJECTIONS = frozenset(
+    {
+        "invalid input",
+        "invalid input detected",
+        "invalid input detected at '^' marker",
+        "incomplete command",
+        "ambiguous command",
+    }
+)
+_MAX_REJECTION_WORDS = 20
+_SECRET_PIECE = 4
+
+
+def _letters_and_digits(text: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", text.lower())
+
+
+def safe_rejection_message(text: str, commands: Sequence[str]) -> str | None:
+    """The device's "%" message with every doubtful part removed, or None.
+
+    Only the first line with "%" counts, and only what follows the "%".
+    Words outside ``_SAFE_WORD_RE`` become ``[REDACTED]``. Unless the message
+    is a fixed CLI phrase, it is dropped as a whole when it shares 4
+    consecutive characters with a value after ``name`` or ``index`` in
+    ``commands``.
+    """
+    for line in text.splitlines():
+        cleaned = strip_controls(line)
+        if "%" in cleaned:
+            break
+    else:
+        return None
+    words = [
+        word if _SAFE_WORD_RE.fullmatch(word) else REDACTED_COMMUNITY
+        for word in cleaned.split("%", 1)[1].split()[:_MAX_REJECTION_WORDS]
+    ]
+    if not words:
+        return None
+    message = " ".join(words)
+    if message.lower().rstrip(".") not in _FIXED_REJECTIONS:
+        shown = _letters_and_digits(message.replace(REDACTED_COMMUNITY, ""))
+        for command in commands:
+            tokens = command.split()
+            for keyword, value in zip(tokens, tokens[1:]):
+                if keyword.lower() not in ("name", "index"):
+                    continue
+                secret = _letters_and_digits(value)
+                if any(
+                    secret[start : start + _SECRET_PIECE] in shown
+                    for start in range(len(secret) - _SECRET_PIECE + 1)
+                ):
+                    return None
+    return f"% {message}"
+
+
 def config_output_is_error(output: str, *, commands: Sequence[str]) -> bool:
     """Classify switch config/save output as a device rejection.
 

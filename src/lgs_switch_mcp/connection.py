@@ -58,6 +58,7 @@ from lgs_switch_mcp.validation import (
     ValidationError,
     config_output_is_error,
     redact_secrets,
+    safe_rejection_message,
 )
 
 # Backward-compatible alias; new code should use SwitchConnectionError.
@@ -1087,13 +1088,21 @@ def _send_config(
     text = output if isinstance(output, str) else str(output)
     if config_output_is_error(text, commands=commands):
         if _commands_include_snmp_community(commands):
-            # Never return or audit device text: wrap, ANSI erase, or a
+            # Never return or audit raw device text: wrap, ANSI erase, or a
             # mid-line prompt redraw can split a community token so span
-            # and exact redaction miss fragments.
+            # and exact redaction miss fragments. Only the filtered "%"
+            # message is quoted.
+            message = safe_rejection_message(text, commands)
+            if message is None:
+                raise SwitchConnectionError(
+                    "Device rejected the configuration sequence. "
+                    "The device output is omitted because the sequence may "
+                    "include a community string."
+                )
             raise SwitchConnectionError(
                 "Device rejected the configuration sequence. "
-                "The device output is omitted because the sequence may "
-                "include a community string."
+                f"Device message: {message} (the rest of the device output is "
+                "omitted because the sequence may include a community string)."
             )
         raise SwitchConnectionError(
             "Device rejected the configuration sequence:\n" + redact_device_text(text)
