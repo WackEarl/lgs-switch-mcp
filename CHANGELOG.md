@@ -21,9 +21,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   dump starts, so an invalid call is rejected at once.
 - `snmp_community_create` no longer sends names with an underscore, which
   the switch rejects: the group and security names are now `<view>grp` and
-  `<view>sec`. It sends its three commands one at a time, stops at the first
-  failure and names the failed step. Nothing is rolled back. Not
-  live-confirmed.
+  `<view>sec`. It first creates the user (`snmp user <view>sec`, left out if
+  it exists), because the switch refuses a group for an unknown user, then
+  sends group, access and community one at a time, stops at the first failure
+  and names the failed step. A user it tried to create is removed again if
+  the user or group step fails; nothing else is rolled back. It also reads
+  the "Security Name" field of `show snmp group`. Not live-confirmed.
 
 ### Changed
 

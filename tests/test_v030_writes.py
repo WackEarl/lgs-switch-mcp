@@ -427,7 +427,7 @@ def test_snmp_community_dry_run_hides_secret(audit_log, monkeypatch: pytest.Monk
     monkeypatch.setenv("SWITCH_SNMP_WRITE_ENABLED", "1")
     monkeypatch.setenv("SWITCH_SNMP_COMMUNITY", SECRET)
     sent: list[list[str]] = []
-    shows = {READBACK_SNMP_ACCESS: ACCESS_SHOW_RW, READBACK_SNMP_VIEW: VIEW_SHOW_RESTRICTED}
+    shows = {READBACK_SNMP_ACCESS: ACCESS_SHOW_RW, READBACK_SNMP_VIEW: VIEW_SHOW_RESTRICTED, "show snmp user": ""}
     with patch.object(server, "run_in_session", side_effect=_fake_snmp_session(shows, sent)):
         result = server.snmp_community_create("ifmib", "ro")
     assert sent == []

@@ -15,7 +15,8 @@ only fixed command sequences built by this wrapper; the model never supplies
 free-form config. See [Credits](#credits).
 
 **This is 0.4.3**, a fix so `snmp_community_create` sends names the switch
-accepts and stops at the first rejected step (in #24), and SNMP tools check
+accepts, creates the SNMP user before the group and stops at the first
+rejected step (in #24 and a follow-up), and SNMP tools check
 their arguments before the running-config dump (in #26). 0.4.2 moved the
 running-config read of write tools to the background dump (in #21). 0.4.1
 fixed the same hang in `save_config` (in #19). 0.4.0
@@ -401,6 +402,7 @@ CLI User Manual, chapter 19
 ```
 snmp view <ViewName> <OIDTree> included
 snmp view <ViewName> <OIDTree> excluded
+snmp user <UserName>
 snmp group <GroupName> user <UserName> security-model v2c
 snmp access <GroupName> v2c read <ReadView> write <WriteView|none> notify none
 snmp community name <CommunityName> security <SecurityName>
@@ -433,10 +435,19 @@ derived group and security names have no separator, and
 `snmp_community_create` refuses a community value that contains `_`
 (`snmp_community_remove` and redaction still accept such a value).
 
-`snmp_community_create` sends its three commands one at a time and stops at
-the first failure. The error names the step, what was sent before it and
-that nothing later was sent. There is no rollback: after a failure at step 2
-or 3, check `show snmp group` and `show snmp group access`.
+`snmp_community_create` sends up to four commands one at a time (`snmp user
+<view>sec`, group, access, community) and stops at the first failure. The
+error names the step, what was sent before it and that nothing later was
+sent. The switch refuses a group for an unknown user, so the user comes
+first; if `show snmp user` already lists `<view>sec`, that step is left out
+(three steps). If the user or group step fails, a user that this call
+tried to create is removed again with `no snmp user`, unless a group already
+holds it; the error says whether it is gone or may still be there. A user
+that existed before is never removed. There is no rollback for group, access
+and community: after a failure at those later steps, check `show snmp user`,
+`show snmp group` and `show snmp group access`. The user has no password and
+belongs to the v2c group only; if `show snmp group` lists it with another
+security model, the call reports a failed verification.
 
 The community string is **only** read from `SWITCH_SNMP_COMMUNITY` (8–32
 characters from `[A-Za-z0-9_]`, not `public`/`private`). It is never a
@@ -622,10 +633,12 @@ Still unconfirmed:
 - Storage type of a new group / community and whether `save_config`
   actually persists them (new views are already Non-volatile).
 - Whether `enable snmpagent` is required first.
-- Exact `show snmp community`, `show snmp group`, `show snmp group
-  access`, and `show snmp user` layouts (the parsers assume ISS
-  `Key: value` blocks separated by `-----`; `show snmp viewtree` is
-  confirmed, see above).
+- Is `snmp user <view>sec` (no password) accepted, and does `no snmp
+  user <view>sec` remove it?
+- Exact `show snmp community` layout (the parser assumes ISS
+  `Key: value` blocks separated by `-----`). `show snmp viewtree`,
+  `show snmp user`, `show snmp group` (which prints the member as
+  `Security Name`) and `show snmp group access` use such blocks.
 - Exact spelling of the default communities and of `noAuthUser`.
 - SET of `ifAlias` with the new view.
 - That `no snmp view <view> <oid>` removes exactly that entry (used

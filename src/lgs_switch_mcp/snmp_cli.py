@@ -38,6 +38,8 @@ from lgs_switch_mcp.validation import (
 #   Linksys LGSXXX CLI User Manual, MAN_LGSXXX_LNKPG-00878_Rev_A00.pdf,
 #   pages 101-109, Global Configuration / Privileged EXEC:
 #
+#     snmp user <UserName> [auth {md5 | sha} <passwd>
+#         [priv {{{DES | AES_CFB128} <passwd> } | None}]]   (pages 106-107)
 #     snmp view <ViewName> <OIDTree> [mask <OIDMask>] {included | excluded}
 #     no snmp view <ViewName> <OIDTree>
 #     snmp group <GroupName> user <UserName> security-model {v1 | v2c | v3}
@@ -48,7 +50,7 @@ from lgs_switch_mcp.validation import (
 #         [transporttag <TransportTagIdentifier | none>]
 #         [contextengineid <ContextEngineID>]
 #     no snmp community name <CommunityName>
-#     no snmp user <UserName>
+#     no snmp user <UserName>   (pages 106-107)
 #     show snmp community
 #     show snmp viewtree
 #     show snmp group
@@ -241,9 +243,17 @@ def build_write_view_commands(view_name: str, oid: str) -> list[str]:
 
 
 def build_community_create_commands(
-    view_name: str, access: str, community: str, write_view: str | None = None
+    view_name: str,
+    access: str,
+    community: str,
+    write_view: str | None = None,
+    *,
+    create_user: bool = True,
 ) -> list[str]:
-    """ISS v2c mapping: group + access + community (Linksys name/security form).
+    """ISS v2c mapping: user + group + access + community (Linksys name/security form).
+
+    The switch refuses a group for an unknown user, so the user comes first;
+    ``create_user=False`` leaves it out when it already exists.
 
     ``view_name`` is the read view. For ``rw`` a separate ``write_view``
     is required (read/write split); for ``ro`` it must be omitted.
@@ -274,7 +284,9 @@ def build_community_create_commands(
         write = "none"
     group = group_name_for_view(view_name)
     security = security_name_for_view(view_name)
+    user_commands = [f"snmp user {security}"] if create_user else []
     return [
+        *user_commands,
         f"snmp group {group} user {security} security-model v2c",
         (
             f"snmp access {group} v2c read {view_name} "
@@ -441,7 +453,8 @@ def parse_snmp_group(output: str) -> list[GroupEntry]:
     for record in _records(output):
         fields = _fields(record)
         group = _field(fields, "group name", "groupname", "group")
-        user = _field(fields, "user name", "username", "user")
+        # The LGS328PC prints the group member as "Security Name".
+        user = _field(fields, "security name", "user name", "username", "user")
         model = _field(fields, "security model", "security-model", "securitymodel", "model")
         if not group and not user:
             continue
@@ -489,6 +502,24 @@ def parse_snmp_user(output: str) -> list[UserEntry]:
             continue
         entries.append(UserEntry(name=name, raw=record))
     return entries
+
+
+def has_records(output: str) -> bool:
+    """True if a show listing holds any text, readable or not."""
+    return bool(_records(output))
+
+
+def non_v2c_models_of_user(entries: list[GroupEntry], user: str) -> list[str]:
+    """Security models other than v2c (and not empty) that list ``user``."""
+    return sorted(
+        {
+            item.model.strip()
+            for item in entries
+            if item.user.casefold() == user.casefold()
+            and not _model_is_missing(item.model)
+            and not _model_is_v2c(item.model)
+        }
+    )
 
 
 UNPARSEABLE_COMMUNITY_LISTING = (
