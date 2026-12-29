@@ -19,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   content, also when the switch output ends without a newline.
 - SNMP write tools check their arguments before the pre-write running-config
   dump starts, so an invalid call is rejected at once.
+- An SNMP dry run no longer counts as a command timeout and no longer starts
+  the reconnect cooldown.
 - `snmp_community_create` no longer sends names with an underscore, which
   the switch rejects: the group and security names are now `<view>grp` and
   `<view>sec`. It first creates the user (`snmp user <view>sec`, left out if
