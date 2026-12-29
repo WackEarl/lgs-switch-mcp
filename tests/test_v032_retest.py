@@ -530,6 +530,20 @@ def test_config_dump_has_its_own_limit(monkeypatch: pytest.MonkeyPatch) -> None:
     assert configdump.dump_timeout() == 120
 
 
+@pytest.mark.parametrize(("already", "wait"), [(0.0, 180), (200.0, 30)])
+def test_pending_hint_names_a_fitting_wait(
+    monkeypatch: pytest.MonkeyPatch, already: float, wait: int
+) -> None:
+    job = configdump._Job(
+        generation=connection.config_generation(), started=time.monotonic() - already
+    )
+    monkeypatch.setattr(configdump, "_job", job)  # a dump that never finishes
+    with call_deadline(2.1), pytest.raises(configdump.ConfigDumpPending) as caught:
+        configdump.running_config()
+    assert f"call again in about {wait} s to get the result." in str(caught.value)
+    assert "Switch session busy" in str(caught.value)
+
+
 # --------------------------------------------- 6: audit unfinished / duration
 
 

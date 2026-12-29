@@ -16,6 +16,7 @@ dump, so a backup is never an old copy.
 
 from __future__ import annotations
 
+import math
 import os
 import threading
 import time
@@ -44,6 +45,8 @@ DEFAULT_DUMP_TIMEOUT = 240.0
 PICKUP_SECONDS = 300.0
 # Seconds kept free at the end of a call budget to build the answer.
 ANSWER_MARGIN = 2.0
+# Usual duration of one dump, for the Pending hint (171 s measured on an LGS328PC).
+TYPICAL_DUMP_SECONDS = 180.0
 
 
 class ConfigDumpPending(Exception):
@@ -152,10 +155,12 @@ def running_config() -> Dump:
     wait = (call_budget() if left is None else left) - ANSWER_MARGIN
     if not job.done.wait(timeout=max(0.0, wait)):
         elapsed = time.monotonic() - job.started
+        hint = math.ceil(max(30.0, min(TYPICAL_DUMP_SECONDS, limit) - elapsed) / 10) * 10
         raise ConfigDumpPending(
             f"running-config dump still in progress ({elapsed:.0f}s so far, limit "
             f"{limit:.0f}s, SWITCH_CONFIG_DUMP_TIMEOUT). Nothing failed; call again in "
-            "about 30 s to get the result."
+            f"about {hint} s to get the result. Until then other switch calls may "
+            "answer 'Switch session busy'."
         )
     with _state_lock:
         if _job is job:
