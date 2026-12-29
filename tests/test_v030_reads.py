@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -327,3 +328,14 @@ def test_send_help_never_submits_the_line(monkeypatch: pytest.MonkeyPatch) -> No
     assert "LGS328PC#" not in out
 
 
+def test_config_read_and_backup_report_the_same_sha256(monkeypatch: pytest.MonkeyPatch) -> None:
+    install(
+        monkeypatch,
+        FakeSwitch({"show current running-config": RUNNING_CONFIG.rstrip("\n")}),
+    )
+    read = json.loads(r.config_read())
+    first = json.loads(r.config_backup())
+    assert not read["config"].endswith("\n")
+    stored = hashlib.sha256(Path(first["path"]).read_bytes()).hexdigest()
+    assert read["sha256"] == first["sha256"] == stored
+    assert json.loads(r.config_backup())["changed_since_previous"] is False

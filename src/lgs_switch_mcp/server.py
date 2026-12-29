@@ -634,29 +634,31 @@ def _snmp_step_failed(
     return SwitchConnectionError(text + str(exc))
 
 
+def _snmp_prefetch() -> None:
+    """Background dump for the pre-write snapshot of an applying SNMP write.
+
+    Called after the argument checks and before the SNMP session opens (see
+    writes.pre_write_dump). A slow dump raises ConfigDumpPending; nothing is
+    sent then."""
+    state = _SNMP_SNAPSHOT.get()
+    if state is None or writes.snapshot_mode() == "off":
+        return
+    state["prefetched"] = writes.pre_write_dump(
+        writes.WritePlan(tool=state["tool"], stages=[]), dry_run=False
+    )
+
+
 def _snmp_call(tool: str, params: dict[str, Any], dry_run: bool, impl: Any) -> str:
     """Run an SNMP tool implementation as dry run or for real."""
     if not isinstance(dry_run, bool):
         return _fail(tool, params, "Rejected: dry_run must be true or false.", allowed=False)
     flag = _SNMP_DRY_RUN.set(dry_run)
-    state_in: dict[str, Any] | None = None
-    if not dry_run:
-        state_in = {"tool": tool}
-        if writes.snapshot_mode() != "off":
-            # Background dump before the SNMP session opens (see
-            # writes.pre_write_dump). A slow dump answers Pending and
-            # nothing is sent.
-            try:
-                state_in["prefetched"] = writes.pre_write_dump(
-                    writes.WritePlan(tool=tool, stages=[]), dry_run=False
-                )
-            except configdump.ConfigDumpPending as exc:
-                _SNMP_DRY_RUN.reset(flag)
-                return _fail(tool, params, f"Pending: {exc}", allowed=True)
-    snap = _SNMP_SNAPSHOT.set(state_in)
+    snap = _SNMP_SNAPSHOT.set(None if dry_run else {"tool": tool})
     try:
         result = impl()
         state = _SNMP_SNAPSHOT.get()
+    except configdump.ConfigDumpPending as exc:
+        return _fail(tool, params, f"Pending: {exc}", allowed=True)
     except _DryRunStop as stop:
         data = {
             "tool": tool,
@@ -810,6 +812,7 @@ def _snmp_view_create_impl(view_name: str, subtree: str) -> str:
                 + _snmp_syntax_note()
             )
 
+        _snmp_prefetch()
         body = run_in_session(_run, enable_session_log=False)
     except ValidationError as exc:
         return _snmp_fail("snmp_view_create", params, exc, allowed=False)
@@ -849,6 +852,7 @@ def _snmp_write_view_create_impl(view_name: str, subtree: str) -> str:
             _precheck_write_view_target(before, view_name)
             return _apply_write_view(conn, view_name, oid, before)
 
+        _snmp_prefetch()
         body = run_in_session(_run, enable_session_log=False)
     except ValidationError as exc:
         return _snmp_fail("snmp_write_view_create", params, exc, allowed=False)
@@ -1083,6 +1087,7 @@ def _snmp_community_create_impl(
             except Exception as exc:  # noqa: BLE001 — must wrap any post-send failure
                 raise _verification_failed(exc) from None
 
+        _snmp_prefetch()
         body = run_in_session(
             _run, enable_session_log=False
         )
@@ -1155,6 +1160,7 @@ def _snmp_community_remove_impl(name: str) -> str:
             except Exception as exc:  # noqa: BLE001 — must wrap any post-send failure
                 raise _verification_failed(exc) from None
 
+        _snmp_prefetch()
         body = run_in_session(
             _run, enable_session_log=False
         )
@@ -1211,6 +1217,7 @@ def _snmp_user_remove_impl(name: str) -> str:
             except Exception as exc:  # noqa: BLE001 — must wrap any post-send failure
                 raise _verification_failed(exc) from None
 
+        _snmp_prefetch()
         body = run_in_session(
             _run, enable_session_log=False
         )

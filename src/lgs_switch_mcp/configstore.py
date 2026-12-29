@@ -33,6 +33,9 @@ def state_dir() -> Path:
 
 
 def sha256_text(text: str) -> str:
+    """SHA256 of ``text`` as stored in a file: a missing final newline is added."""
+    if not text.endswith("\n"):
+        text += "\n"
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
