@@ -124,15 +124,15 @@ Row Status: active
 """
 
 GROUP_SHOW = """
-Group Name: ifmibgrp
-User Name: ifmibsec
 Security Model: v2c
+Security Name: ifmibsec
+Group Name: ifmibgrp
 Storage Type: nonVolatile
 Row Status: active
 ------------------------------
-Group Name: iso
-User Name: none
 Security Model: v1
+Security Name: none
+Group Name: iso
 Row Status: active
 """
 
@@ -154,18 +154,37 @@ Write View: iso
 Notify View: none
 """
 
+# Layouts as the LGS328PC prints them (dummy engine ID).
 USER_SHOW = """
-Engine ID               : 80.00.08.1c.04.46.53
+Engine ID               : 0000000000000000000000
 User                    : noAuthUser
 Authentication Protocol : None
 Privacy Protocol        : None
-Storage Type            : Nonvolatile
+Storage Type            : Non-volatile
 Row Status              : Active
 ------------------------------
-Engine ID               : 80.00.08.1c.04.46.53
+Engine ID               : 0000000000000000000000
 User                    : templateMD5
 Authentication Protocol : MD5
 Privacy Protocol        : None
+Storage Type            : Non-volatile
+Row Status              : Active
+------------------------------
+"""
+
+REAL_GROUP_SHOW = """
+Security Model : v1
+Security Name  : noAuthUser
+Group Name     : iso
+Storage Type   : Non-volatile
+Row Status     : Active
+------------------------------
+Security Model : v3
+Security Name  : none
+Group Name     : snmp
+Storage Type   : Non-volatile
+Row Status     : NotInService
+------------------------------
 """
 
 
@@ -294,20 +313,25 @@ def test_command_builders_and_redacted_listing(community_env: str) -> None:
     view_cmds = build_view_create_commands("ifmib", "1.3.6.1.2.1.2")
     assert view_cmds == ["snmp view ifmib 1.3.6.1.2.1.2 included"]
     cmds = build_community_create_commands("ifmib", "rw", SECRET, "ifmibw")
-    assert cmds[0] == "snmp group ifmibgrp user ifmibsec security-model v2c"
-    assert cmds[1] == "snmp access ifmibgrp v2c read ifmib write ifmibw notify none"
-    assert cmds[2] == f"snmp community name {SECRET} security ifmibsec"
+    assert cmds[0] == "snmp user ifmibsec"
+    assert cmds[1] == "snmp group ifmibgrp user ifmibsec security-model v2c"
+    assert cmds[2] == "snmp access ifmibgrp v2c read ifmib write ifmibw notify none"
+    assert cmds[3] == f"snmp community name {SECRET} security ifmibsec"
+    assert build_community_create_commands(
+        "ifmib", "rw", SECRET, "ifmibw", create_user=False
+    ) == cmds[1:]
     # Security name is derived, not the secret.
     assert security_name_for_view("ifmib") == "ifmibsec"
     assert group_name_for_view("ifmib") == "ifmibgrp"
     assert SECRET not in cmds[0]
     assert SECRET not in cmds[1]
+    assert SECRET not in cmds[2]
     listing = format_sent_commands(cmds)
     assert SECRET not in listing
     assert "[REDACTED]" in listing
     assert "snmp community name [REDACTED] security ifmibsec" in listing
     ro = build_community_create_commands("ifmib", "ro", SECRET)
-    assert "write none" in ro[1]
+    assert "write none" in ro[2]
     assert build_community_remove_commands("public") == ["no snmp community name public"]
     assert build_user_remove_commands("noAuthUser") == ["no snmp user noAuthUser"]
 
@@ -558,6 +582,7 @@ def test_snmp_community_create_and_redaction(community_env: str) -> None:
 
     shows = {
         READBACK_SNMP_VIEW: VIEW_SHOW_RESTRICTED,
+        READBACK_SNMP_USER: USER_SHOW,
         READBACK_SNMP_COMMUNITY: COMMUNITY_SHOW,
         READBACK_SNMP_GROUP: GROUP_SHOW,
         READBACK_SNMP_ACCESS: ACCESS_SHOW_RW,
@@ -575,7 +600,7 @@ def test_snmp_community_create_and_redaction(community_env: str) -> None:
             patch("lgs_switch_mcp.server._send_config", return_value="ok") as sent,
         ):
             result = callback(Conn())
-            assert sent.call_count == 3
+            assert sent.call_count == 4
             sent_cmds = [c for call in sent.call_args_list for c in call.args[1]]
             assert sent_cmds[-1] == f"snmp community name {SECRET} security ifmibsec"
         return result
@@ -1182,6 +1207,8 @@ def test_cody_readback_exception_after_send_is_verification_failed(
         if command == READBACK_SNMP_VIEW and later.calls == 0:
             later.calls += 1
             return VIEW_SHOW_RESTRICTED
+        if command == READBACK_SNMP_USER:
+            return ""
         raise SwitchConnectionError(f"timeout after sending {SECRET}")
 
     later.calls = 0  # type: ignore[attr-defined]
@@ -1345,6 +1372,8 @@ def test_cody_readback_readtimeout_after_send_is_verification_failed(
         if command == READBACK_SNMP_VIEW and later.calls == 0:
             later.calls += 1
             return VIEW_SHOW_RESTRICTED
+        if command == READBACK_SNMP_USER:
+            return ""
         raise ReadTimeout(f"timed out reading after {SECRET}")
 
     later.calls = 0  # type: ignore[attr-defined]
@@ -1584,7 +1613,7 @@ def test_community_commands_require_split_views() -> None:
     with pytest.raises(ValidationError, match="only valid with access 'rw'"):
         build_community_create_commands("ifmib", "ro", SECRET, "ifmibw")
     cmds = build_community_create_commands("ifmib", "rw", SECRET, "ifmibw")
-    assert cmds[1] == "snmp access ifmibgrp v2c read ifmib write ifmibw notify none"
+    assert cmds[2] == "snmp access ifmibgrp v2c read ifmib write ifmibw notify none"
 
 
 def test_protected_index_envs_are_gone() -> None:
@@ -1884,6 +1913,7 @@ def test_ready_expected_views_are_exact(community_env: str) -> None:
 
 def _rw_listing(new_view: str) -> dict[str, str]:
     return {
+        READBACK_SNMP_USER: "",
         READBACK_SNMP_VIEW: new_view,
         READBACK_SNMP_COMMUNITY: COMMUNITY_SHOW,
         READBACK_SNMP_GROUP: GROUP_SHOW,
@@ -2010,9 +2040,9 @@ def test_snmp_community_create_rw_split_and_redaction(
     session = _fake_snmp_session(_rw_listing(VIEW_SHOW_WITH_POE), sent)
     with patch("lgs_switch_mcp.server.run_in_session", side_effect=session):
         result = snmp_community_create("ifmib", "rw", "ifmibw", dry_run=False)
-    assert len(sent) == 3
-    assert sent[1] == ["snmp access ifmibgrp v2c read ifmib write ifmibw notify none"]
-    assert sent[2] == [f"snmp community name {SECRET} security ifmibsec"]
+    assert len(sent) == 4
+    assert sent[2] == ["snmp access ifmibgrp v2c read ifmib write ifmibw notify none"]
+    assert sent[3] == [f"snmp community name {SECRET} security ifmibsec"]
     assert not _secret_in(result, SECRET)
     assert "snmp community name [REDACTED] security ifmibsec" in result
     assert f"write view ifmibw includes only {ADMIN_COL}" in result
@@ -2029,7 +2059,7 @@ def test_snmp_community_create_rw_with_poe_write_view(community_env: str) -> Non
         side_effect=_fake_snmp_session(listing, sent),
     ):
         result = snmp_community_create("ifmib", "rw", "ifmibw", dry_run=False)
-    assert len(sent) == 3
+    assert len(sent) == 4
     assert f"includes only {ADMIN_COL}, {POE_COL}" in result
     assert not _secret_in(result, SECRET)
 
@@ -2096,7 +2126,7 @@ def test_snmp_community_create_rw_access_mismatch_is_verification_failed(
         side_effect=_fake_snmp_session(listing, sent),
     ):
         result = snmp_community_create("ifmib", "rw", "ifmibw", dry_run=False)
-    assert len(sent) == 3
+    assert len(sent) == 4
     assert result.startswith("Error: Configuration was sent, verification failed:")
     assert "does not use the requested views" in result
     assert SECRET not in result
@@ -2986,7 +3016,7 @@ def test_snmp_community_create_refuses_underscore_community(
     assert redact_secrets(f"echo {secret}") == "echo [REDACTED]"
 
 
-@pytest.mark.parametrize("failing", [1, 2, 3])
+@pytest.mark.parametrize("failing", [1, 2, 3, 4])
 def test_snmp_community_create_stops_at_failed_step(
     community_env: str, audit_log, failing: int
 ) -> None:
@@ -3006,15 +3036,16 @@ def test_snmp_community_create_stops_at_failed_step(
     steps = build_community_create_commands("ifmib", "ro", "[REDACTED]")
     assert len(sent) == failing
     assert result.startswith("Error: ")
-    assert f"Step {failing} of 3 failed: {steps[failing - 1]}." in result
+    assert f"Step {failing} of 4 failed: {steps[failing - 1]}." in result
     assert "No later step was sent." in result
     if failing == 1:
         assert "No step was sent without an error before it." in result
         assert "Entries may be left" not in result
     else:
         assert "Sent without an error before it: step 1 (" in result
-        assert "show snmp group access" in result
-    assert ("% Invalid Input" in result) == (failing < 3)
+    assert ("Entries may be left" in result) == (failing > 2)
+    assert ("The SNMP user ifmibsec is not on the switch." in result) == (failing <= 2)
+    assert ("% Invalid Input" in result) == (failing < 4)
     assert not _secret_in(result, SECRET)
     assert not _secret_in(audit_log.read_text(encoding="utf-8"), SECRET)
 
@@ -3036,22 +3067,225 @@ def test_snmp_community_create_step_timeout_does_not_leak(
         "ifmib",
         "ro",
     )
-    assert "Step 3 of 3 failed" in result
+    assert "Step 4 of 4 failed" in result
     assert "ReadTimeout" in result
     assert "Pattern not detected" not in result
     assert not _secret_in(result, SECRET)
     assert not _secret_in(audit_log.read_text(encoding="utf-8"), SECRET)
 
 
-def test_snmp_community_create_dry_run_lists_all_steps(community_env: str) -> None:
+# ---------------------------------------------------------------------------
+# The SNMP user is created before the group (the switch refuses it otherwise)
+# ---------------------------------------------------------------------------
+
+USER_CMD = "snmp user ifmibsec"
+GROUP_CMD = "snmp group ifmibgrp user ifmibsec security-model v2c"
+ACCESS_CMD = "snmp access ifmibgrp v2c read ifmib write none notify none"
+COMMUNITY_CMD = f"snmp community name {SECRET} security ifmibsec"
+REMOVE_CMD = "no snmp user ifmibsec"
+DEVICE_ERROR = "% User Entry does NOT exist"
+ROLLED_BACK = "Rolled back: SNMP user ifmibsec removed."
+NOT_THERE = "The SNMP user ifmibsec is not on the switch."
+NOT_VERIFIED = "ROLLBACK NOT VERIFIED: SNMP user ifmibsec may still be on the switch"
+
+
+class _CommunitySwitch:
+    """Stateful users and group members; ``fail`` maps a command to an error."""
+
+    def __init__(
+        self,
+        *,
+        users: tuple[str, ...] = (),
+        fail: dict[str, str] | None = None,
+        fail_read: str = "",
+        group_applies_then_fails: bool = False,
+        extra_group: str = "",
+    ) -> None:
+        self.users = list(users)
+        self.members: list[str] = []
+        self.fail = fail or {}
+        self.fail_read = fail_read
+        self.group_applies_then_fails = group_applies_then_fails
+        self.extra_group = extra_group
+        self.sent: list[str] = []
+
+    def show(self, _conn: Any, command: str) -> str:
+        if command == self.fail_read and self.sent:
+            raise SwitchConnectionError("read timed out")
+        if command == READBACK_SNMP_USER:
+            return "".join(
+                f"User                    : {name}\n------------------------------\n"
+                for name in self.users
+            )
+        if command == READBACK_SNMP_GROUP:
+            added = "".join(
+                "Security Model : v2c\n"
+                f"Security Name  : {name}\n"
+                "Group Name     : ifmibgrp\n------------------------------\n"
+                for name in self.members
+            )
+            return REAL_GROUP_SHOW + added + self.extra_group
+        return {
+            READBACK_SNMP_VIEW: VIEW_SHOW_RESTRICTED,
+            READBACK_SNMP_COMMUNITY: COMMUNITY_SHOW,
+            READBACK_SNMP_ACCESS: ACCESS_SHOW_RW.replace(
+                "Write View: ifmibw", "Write View: none"
+            ),
+        }[command]
+
+    def send(self, _conn: Any, commands: list[str], **_kwargs: Any) -> str:
+        (command,) = commands
+        self.sent.append(command)
+        if command == GROUP_CMD and self.group_applies_then_fails:
+            self.members.append("ifmibsec")
+            raise SwitchConnectionError("timed out")
+        if command in self.fail:
+            raise SwitchConnectionError(self.fail[command])
+        if command == USER_CMD:
+            self.users.append("ifmibsec")
+        elif command == GROUP_CMD:
+            self.members.append("ifmibsec")
+        elif command == REMOVE_CMD:
+            self.users.remove("ifmibsec")
+        return "ok"
+
+
+def _create_on(switch: _CommunitySwitch, *, dry_run: bool = False) -> str:
     from lgs_switch_mcp.server import snmp_community_create
 
-    sent: list[list[str]] = []
-    session = _fake_snmp_session({READBACK_SNMP_VIEW: VIEW_SHOW_RESTRICTED}, sent)
-    with patch("lgs_switch_mcp.server.run_in_session", side_effect=session):
-        result = snmp_community_create("ifmib", "ro")
-    commands = json.loads(result[result.index("{") : result.rindex("}") + 1])["commands"]
-    assert commands == build_community_create_commands("ifmib", "ro", "[REDACTED]")
-    assert len(commands) == 3
-    assert not any("_" in command for command in commands)
-    assert sent == []
+    with (
+        patch("lgs_switch_mcp.server.run_in_session", side_effect=lambda cb, **_k: cb(object())),
+        patch("lgs_switch_mcp.server._snmp_exec", side_effect=switch.show),
+        patch("lgs_switch_mcp.server._send_config", side_effect=switch.send),
+    ):
+        return snmp_community_create("ifmib", "ro", dry_run=dry_run)
+
+
+def _assert_no_secret(result: str, audit_log) -> None:
+    assert not _secret_in(result, SECRET)
+    assert not _secret_in(audit_log.read_text(encoding="utf-8"), SECRET)
+
+
+def test_real_group_layout_is_parsed() -> None:
+    from lgs_switch_mcp.snmp_cli import parse_snmp_group, parse_snmp_user
+
+    assert [(g.group, g.user, g.model) for g in parse_snmp_group(REAL_GROUP_SHOW)] == [
+        ("iso", "noAuthUser", "v1"),
+        ("snmp", "none", "v3"),
+    ]
+    assert [u.name for u in parse_snmp_user(USER_SHOW)] == ["noAuthUser", "templateMD5"]
+
+
+def test_snmp_community_create_sends_user_first(community_env: str, audit_log) -> None:
+    switch = _CommunitySwitch(users=("noAuthUser",))
+    result = _create_on(switch)
+    assert switch.sent == [USER_CMD, GROUP_CMD, ACCESS_CMD, COMMUNITY_CMD]
+    assert "Read-back check:" in result
+    _assert_no_secret(result, audit_log)
+
+
+def test_snmp_community_create_skips_existing_user(community_env: str, audit_log) -> None:
+    switch = _CommunitySwitch(users=("ifmibsec",))
+    assert "Read-back check:" in _create_on(switch)
+    assert switch.sent == [GROUP_CMD, ACCESS_CMD, COMMUNITY_CMD]
+
+    failing = _CommunitySwitch(users=("ifmibsec",), fail={GROUP_CMD: DEVICE_ERROR})
+    result = _create_on(failing)
+    assert failing.sent == [GROUP_CMD]
+    assert "Step 1 of 3 failed" in result
+    assert DEVICE_ERROR in result
+    assert "Entries may be left" not in result
+    _assert_no_secret(result, audit_log)
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "sent", "sentence"),
+    [
+        ({"fail": {GROUP_CMD: DEVICE_ERROR}}, [USER_CMD, GROUP_CMD, REMOVE_CMD], ROLLED_BACK),
+        ({"fail": {USER_CMD: DEVICE_ERROR}}, [USER_CMD], NOT_THERE),
+        (
+            {"fail": {GROUP_CMD: DEVICE_ERROR, REMOVE_CMD: "refused"}},
+            [USER_CMD, GROUP_CMD, REMOVE_CMD],
+            NOT_VERIFIED,
+        ),
+        ({"group_applies_then_fails": True}, [USER_CMD, GROUP_CMD], NOT_VERIFIED),
+        (
+            {"fail": {GROUP_CMD: DEVICE_ERROR}, "fail_read": READBACK_SNMP_USER},
+            [USER_CMD, GROUP_CMD],
+            NOT_VERIFIED,
+        ),
+        (
+            {"fail": {GROUP_CMD: DEVICE_ERROR}, "extra_group": "Group Name : odd\n"},
+            [USER_CMD, GROUP_CMD],
+            NOT_VERIFIED,
+        ),
+    ],
+    ids=[
+        "group_refused", "user_refused", "remove_refused", "user_in_group", "read_fails",
+        "group_without_member",
+    ],
+)
+def test_snmp_community_create_user_rollback(
+    community_env: str, audit_log, kwargs: dict[str, Any], sent: list[str], sentence: str
+) -> None:
+    switch = _CommunitySwitch(**kwargs)
+    result = _create_on(switch)
+    assert switch.sent == sent
+    assert result.startswith("Error: Step ")
+    assert sentence in result
+    if DEVICE_ERROR in kwargs.get("fail", {}).values():
+        assert DEVICE_ERROR in result
+    _assert_no_secret(result, audit_log)
+
+
+@pytest.mark.parametrize("command", [ACCESS_CMD, COMMUNITY_CMD], ids=["access", "community"])
+def test_snmp_community_create_no_user_rollback_after_group(
+    community_env: str, audit_log, command: str
+) -> None:
+    switch = _CommunitySwitch(fail={command: "refused"})
+    result = _create_on(switch)
+    assert switch.sent[-1] == command
+    assert REMOVE_CMD not in switch.sent
+    assert "Entries may be left" in result
+    assert "'show snmp user'" in result
+    _assert_no_secret(result, audit_log)
+
+
+def test_snmp_community_create_refuses_unparseable_user_list(
+    community_env: str, audit_log
+) -> None:
+    switch = _CommunitySwitch()
+    show = switch.show
+    switch.show = lambda conn, command: (  # type: ignore[method-assign]
+        "Name  Auth\nnoAuthUser  none" if command == READBACK_SNMP_USER else show(conn, command)
+    )
+    result = _create_on(switch)
+    assert switch.sent == []
+    assert result.startswith("Rejected:")
+    assert "show snmp user" in result
+    _assert_no_secret(result, audit_log)
+
+
+def test_snmp_community_create_flags_v3_group_of_user(community_env: str, audit_log) -> None:
+    switch = _CommunitySwitch(
+        extra_group="Security Model : v3\nSecurity Name  : ifmibsec\nGroup Name     : other\n"
+    )
+    result = _create_on(switch)
+    assert result.startswith("Error: Configuration was sent, verification failed:")
+    assert "security model v3" in result
+    _assert_no_secret(result, audit_log)
+
+
+@pytest.mark.parametrize(
+    ("users", "steps"), [((), 4), (("ifmibsec",), 3)], ids=["new_user", "existing_user"]
+)
+def test_snmp_community_create_dry_run_lists_all_steps(
+    community_env: str, audit_log, users: tuple[str, ...], steps: int
+) -> None:
+    switch = _CommunitySwitch(users=users)
+    result = _create_on(switch, dry_run=True)
+    commands = json.loads(result)["commands"]
+    assert len(commands) == steps
+    assert (USER_CMD in commands) is (steps == 4)
+    assert switch.sent == []
+    _assert_no_secret(result, audit_log)

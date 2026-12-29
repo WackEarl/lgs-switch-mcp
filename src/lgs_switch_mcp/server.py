@@ -66,14 +66,19 @@ from lgs_switch_mcp.snmp_cli import (
     case_variant_note,
     case_variant_view_names,
     format_sent_commands,
+    has_records,
+    non_v2c_models_of_user,
     normalize_subtree,
     normalize_write_subtree,
     oid_within,
     parse_snmp_access,
     parse_snmp_community,
+    parse_snmp_group,
+    parse_snmp_user,
     parse_snmp_viewtree,
     redact_command_list,
     resolve_removable_community_name,
+    security_name_for_view,
     user_present,
     view_entry_problem,
     view_entry_set,
@@ -568,6 +573,14 @@ def port_set_description(
     return ok(tool, params, output, audit_result="dry run" if dry_run else "ok")
 
 
+class _SnmpStepError(SwitchConnectionError):
+    """A step of a step-by-step SNMP send failed; ``index`` counts from 0."""
+
+    def __init__(self, message: str, index: int) -> None:
+        super().__init__(message)
+        self.index = index
+
+
 class _DryRunStop(BaseException):
     """Raised by _snmp_send in a dry run, before anything is sent.
 
@@ -613,7 +626,7 @@ def _snmp_send(
 
 def _snmp_step_failed(
     index: int, step_names: list[str], exc: SwitchConnectionError
-) -> SwitchConnectionError:
+) -> _SnmpStepError:
     """Name the failed step and what was sent before it. No secrets."""
     total = len(step_names)
     before = "; ".join(f"{n} ({name})" for n, name in enumerate(step_names[:index], 1))
@@ -626,12 +639,13 @@ def _snmp_step_failed(
         )
         + "No later step was sent. "
     )
-    if index:
+    # Only after the last two steps (access, community) is nothing cleaned up.
+    if index >= total - 2:
         text += (
-            "Entries may be left on the switch; check with 'show snmp group' "
-            "and 'show snmp group access'. "
+            "Entries may be left on the switch; check with 'show snmp user', "
+            "'show snmp group' and 'show snmp group access'. "
         )
-    return SwitchConnectionError(text + str(exc))
+    return _SnmpStepError(text + str(exc), index)
 
 
 def _snmp_prefetch() -> None:
@@ -1011,6 +1025,58 @@ def _precheck_view_for_community(
         )
 
 
+def _community_user_missing(conn: Any, user: str) -> bool:
+    """True if ``user`` is not in show snmp user; refuse an unreadable listing."""
+    text = _snmp_exec(conn, READBACK_SNMP_USER)
+    users = parse_snmp_user(text)
+    if not users and has_records(text):
+        raise ValidationError(
+            "Could not parse show snmp user (unknown table layout). Nothing "
+            "was sent."
+        )
+    return all(item.name != user for item in users)
+
+
+def _cleanup_community_user(conn: Any, user: str) -> str:
+    """Remove the user this call tried to create, if no group holds it.
+
+    Returns the sentence for the error message and never raises, so it cannot
+    hide the original failure. Anything unreadable counts as not verified.
+    """
+    unverified = (
+        f"ROLLBACK NOT VERIFIED: SNMP user {user} may still be on the switch; "
+        "check 'show snmp user' and 'show snmp group'."
+    )
+    try:
+        user_text = _snmp_exec(conn, READBACK_SNMP_USER)
+        group_text = _snmp_exec(conn, READBACK_SNMP_GROUP)
+        users = parse_snmp_user(user_text)
+        if not users and has_records(user_text):
+            return unverified
+        if all(item.name != user for item in users):
+            return f"The SNMP user {user} is not on the switch."
+        groups = parse_snmp_group(group_text)
+        if has_records(group_text) and (
+            not groups or any(not item.user for item in groups)
+        ):
+            return unverified
+        if any(item.user.casefold() == user.casefold() for item in groups):
+            return unverified
+        try:
+            _snmp_send(conn, build_user_remove_commands(user))
+        except SwitchConnectionError:
+            pass  # judged by the read-back
+        after_text = _snmp_exec(conn, READBACK_SNMP_USER)
+        after = parse_snmp_user(after_text)
+        if not after and has_records(after_text):
+            return unverified
+        if any(item.name == user for item in after):
+            return unverified
+    except Exception:  # noqa: BLE001 — an unknown state is "not verified"
+        return unverified
+    return f"Rolled back: SNMP user {user} removed."
+
+
 def _snmp_community_create_impl(
     view_name: str, access: str, write_view: str | None = None
 ) -> str:
@@ -1018,9 +1084,11 @@ def _snmp_community_create_impl(
 
     view_name is the read view. access is 'ro' or 'rw'; 'rw' requires a
     separate write_view built with snmp_write_view_create (only the
-    writable columns, no per-port exclusions). The three commands are
-    sent one by one and the first failure stops; nothing is rolled back.
-    The secret is never
+    writable columns, no per-port exclusions). The commands (user, group,
+    access, community) are sent one by one and the first failure stops. The
+    user <view>sec is left out if it already exists. If the user or group step
+    fails, a user this call tried to create is removed again; nothing else is
+    rolled back. The secret is never
     a tool argument and is redacted as [REDACTED] in all output. Does not
     save. Gate with hub unlock. The CLI syntax is not live-confirmed; see
     the README.
@@ -1038,23 +1106,43 @@ def _snmp_community_create_impl(
                 "SWITCH_SNMP_COMMUNITY contains an underscore, which the switch "
                 "rejected in a view name. Set a value without underscores. The value is not shown."
             )
-        commands = build_community_create_commands(
-            view_name, access, community, write_view
-        )
-        step_names = build_community_create_commands(
-            view_name, access, REDACTED_COMMUNITY, write_view
-        )
+        # Argument checks only; the commands depend on show snmp user.
+        build_community_create_commands(view_name, access, community, write_view)
+        user = security_name_for_view(view_name)
 
         def _run(conn: Any) -> str:
             _precheck_view_for_community(
                 conn, view_name, write_view if access == "rw" else None
             )
-            _snmp_send(conn, commands, step_names=step_names)
+            create_user = _community_user_missing(conn, user)
+            commands = build_community_create_commands(
+                view_name, access, community, write_view, create_user=create_user
+            )
+            step_names = build_community_create_commands(
+                view_name, access, REDACTED_COMMUNITY, write_view,
+                create_user=create_user,
+            )
+            try:
+                _snmp_send(conn, commands, step_names=step_names)
+            except _SnmpStepError as exc:
+                # Steps 0 and 1 are user and group when the user is created.
+                if not create_user or exc.index > 1:
+                    raise
+                raise SwitchConnectionError(
+                    f"{exc} {_cleanup_community_user(conn, user)}"
+                ) from None
             try:
                 community_out = _snmp_exec(conn, READBACK_SNMP_COMMUNITY)
                 group_out = _snmp_exec(conn, READBACK_SNMP_GROUP)
                 access_out = _snmp_exec(conn, READBACK_SNMP_ACCESS)
                 view_out = _snmp_exec(conn, READBACK_SNMP_VIEW)
+                models = non_v2c_models_of_user(parse_snmp_group(group_out), user)
+                if models:
+                    raise ValidationError(
+                        f"SNMP user {user} has no password but is also in a "
+                        f"group with security model {', '.join(models)}; it must "
+                        "only be v2c."
+                    )
                 status = assert_configured_community_ready(
                     community_output=community_out,
                     group_output=group_out,
