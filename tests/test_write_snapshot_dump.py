@@ -18,6 +18,7 @@ import time
 
 import pytest
 
+from lgs_switch_mcp import server
 from lgs_switch_mcp import writetools as w
 from lgs_switch_mcp.connection import call_deadline
 from lgs_switch_mcp.server import snmp_view_create
@@ -133,3 +134,24 @@ def test_snmp_write_pending_sends_nothing(monkeypatch: pytest.MonkeyPatch) -> No
     assert switch.config_sets == []
 
 
+@pytest.mark.parametrize(
+    ("tool", "arguments"),
+    [
+        ("snmp_view_create", {"view_name": "ha_read", "subtree": "interfaces"}),
+        ("snmp_write_view_create", {"view_name": "ha_write", "subtree": "ifalias"}),
+        ("snmp_community_create", {"view_name": "ha_read", "access": "ro"}),
+        ("snmp_community_remove", {"name": "other"}),
+        ("snmp_user_remove", {"name": "other"}),
+    ],
+)
+def test_invalid_args_start_no_dump(
+    monkeypatch: pytest.MonkeyPatch, tool: str, arguments: dict[str, str]
+) -> None:
+    monkeypatch.setenv("SWITCH_SNMP_WRITE_ENABLED", "1")
+    monkeypatch.setenv("SWITCH_SNMP_COMMUNITY", "FakeComm42")
+    monkeypatch.setenv("SWITCH_PRE_WRITE_SNAPSHOT", "required")
+    switch = install(monkeypatch, FakeSwitch({RUNNING: RUNNING_CONFIG}))
+    result = getattr(server, tool)(**arguments, dry_run=False)
+    assert result.startswith("Rejected:"), result
+    assert _dumps(switch) == 0
+    assert switch.config_sets == []
