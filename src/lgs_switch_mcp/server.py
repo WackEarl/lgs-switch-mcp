@@ -789,7 +789,7 @@ def _snmp_view_create_impl(view_name: str, subtree: str) -> str:
     the fixed allowlist (interfaces / ifmib / power-ethernet). Refused for
     any view used as a write view, holding a writable column or an
     excluded entry; build write views with snmp_write_view_create. The CLI syntax is not
-    live-confirmed; see the README.
+    live-confirmed; see docs/snmp.md.
     """
     params = {"view_name": view_name, "subtree": subtree}
     try:
@@ -1093,7 +1093,7 @@ def _snmp_community_create_impl(
     rolled back. The secret is never
     a tool argument and is redacted as [REDACTED] in all output. Does not
     save. Gate with hub unlock. The CLI syntax is not live-confirmed; see
-    the README.
+    docs/snmp.md.
     """
     params = {"view_name": view_name, "access": access, "write_view": write_view}
     try:
