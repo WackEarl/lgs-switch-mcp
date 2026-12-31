@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Documentation: the README is shorter and follows the common outline; the
+  SNMP details are in `docs/snmp.md`, the live tests in `docs/live-tests.md`,
+  and the "What is new" sections are covered by this changelog.
+
 ## [0.4.3] - 2026-12-29
 
 ### Fixed
@@ -217,9 +223,17 @@ read tools only). The write checks are still open.
   mac-address-table count` disagree (live: 54 listed, 85 counted; the
   listing is complete).
 
+### Live findings
+
+- There is no `show authorized-manager` (nor `show env*`, `show cpu*`,
+  `show memory*`).
+- `show radius server` returned an empty result live: strict redaction replaces
+  lines but never removes them, so the device printed nothing (no RADIUS server
+  configured), even though 802.1X uses RADIUS.
+
 ## [0.3.0] - 2026-11-26
 
-Not live-tested yet; see "Live test 0.3.0" in the README.
+Not live-tested yet; see "Live test 0.3.0" in `docs/live-tests.md`.
 
 ### Changed (breaking)
 
@@ -278,7 +292,12 @@ Not live-tested yet; see "Live test 0.3.0" in the README.
 
 - Port mirroring (no guaranteed automatic removal), management ACL,
   TFTP export, environment/SFP values (need `show_help` findings first),
-  speed/duplex. See the README for the reasons.
+  speed/duplex. Reasons: an automatic removal of a mirror after N minutes
+  cannot be guaranteed by a stdio server that the hub stops when idle;
+  management ACLs risk a lock-out (a click guide instead); TFTP export is only
+  needed if `show running-config` does not exist; environment/SFP values have
+  no CLI command in the manual. VLANs, users/passwords, reboot/reset, SSH off,
+  Telnet on, LAG/STP, `interface range` and free-form config are left out too.
 
 ### Fixed
 

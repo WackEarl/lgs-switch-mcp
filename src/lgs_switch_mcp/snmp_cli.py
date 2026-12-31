@@ -15,7 +15,7 @@ Those variants are recorded here as unconfirmed fallbacks and are
 
 NONE of these commands have been confirmed live on the LGS328PC.
 Do not use the SNMP write tools against the switch until the network admin has
-verified the syntax (see the README live-test checklist).
+verified the syntax (see docs/live-tests.md).
 """
 
 from __future__ import annotations

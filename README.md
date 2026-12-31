@@ -14,37 +14,14 @@ and the same allow/deny list format (`commands.yml`). Configuration tools send
 only fixed command sequences built by this wrapper; the model never supplies
 free-form config. See [Credits](#credits).
 
-**This is 0.4.3**, a fix so `snmp_community_create` sends names the switch
-accepts, creates the SNMP user before the group and stops at the first
-rejected step (in #24 and a follow-up), and SNMP tools check
-their arguments before the running-config dump (in #26). 0.4.2 moved the
-running-config read of write tools to the background dump (in #21). 0.4.1
-fixed the same hang in `save_config` (in #19). 0.4.0
-renamed the package and GitHub repository to `lgs-switch-mcp`, added
-GitHub Actions CI, and credited upstream. The 0.3.2 session handling is
-included (see
-[What is new in 0.3.2](#what-is-new-in-032)).
-0.3.1 fixed the first live check of 0.3.0 (see
-[What is new in 0.3.1](#what-is-new-in-031)). 0.3.0 added parsed JSON read tools (`health_summary`,
-`port_status`, `port_counters`, `counters_delta`, `mac_table`,
-`lldp_neighbors`, `poe_status`), masked config reads and backups
-(`config_read`, `config_backup`, `config_diff`), `audit_tail`,
-`show_help`, and narrow write tools (port security, storm control, rate
-limit, PoE cycle, cable diagnostics, syslog target, management services,
-clear counters, system identity). Every write tool defaults to
-`dry_run=true`, takes a masked running-config snapshot before a real
-write, checks device output for `%` and returns a before/after diff.
-Device text is redacted fail-closed, line by line. Protected ports are
-refused by every new port write tool; caution ports need an explicit
-confirmation. See [What is new in 0.3.0](#what-is-new-in-030) and
-[Retest 0.3.2](#retest-032-network-admin).
+**Current version: 0.4.3.** Read tools return parsed JSON and masked config
+reads; the write tools are narrow, default to `dry_run=true` and refuse
+protected ports; SNMP setup tools are unlock-gated. Developed and live-tested
+on an LGS328PC with firmware 1.01.02.02, see the
+[live tests](docs/live-tests.md). What changed in each version is in the
+[CHANGELOG](CHANGELOG.md).
 
-0.2.0 added the unlock-gated SNMP tools; 0.1.x was live-tested on an
-LGS328PC with firmware 1.01.02.02 (SSH with `ssh-rsa` via paramiko 4.0.0;
-login lands directly in privilege 15 with prompt `LGS328PC#`; no banner or
-second login prompt). See [Live-test status](#live-test-status).
-
-## Install and run
+## Install
 
 The intended way to run this server is the packaged entrypoint, pinned to a
 tag:
@@ -76,7 +53,9 @@ implementation: it imports `lgs_switch_mcp` (the previous
 command, add `--with git+https://github.com/WackEarl/lgs-switch-mcp@v0.4.3`
 so the package is installed in that environment.
 
-## Environment variables
+## Configuration
+
+### Environment variables
 
 | Variable | Required | Description |
 | --- | --- | --- |
@@ -107,7 +86,7 @@ so the package is installed in that environment.
 
 Python 3.12 or newer is required.
 
-## mcp-hub entry snippet
+### mcp-hub entry snippet
 
 Secrets stay in hub template variables. Write tools are gated by the hub
 `unlock` feature (0.12+); `maxMinutes: 0` means every call needs a fresh
@@ -215,6 +194,39 @@ Copy `examples/commands.yml` to `NETMIKO_MCP_COMMAND_FILE`. Create
 `SWITCH_KNOWN_HOSTS` yourself from a verified host key; do not use
 `examples/known_hosts` as-is (it is a placeholder, not a real key).
 
+### Paging
+
+The LGS CLI (ISS-based firmware) pages long output. netmiko's `cisco_s300`
+driver sends `terminal datadump`, which this firmware does not honour, and
+`set cli pagination off` is rejected in privileged exec. This package
+therefore:
+
+1. Tries `set cli pagination off` in Global Configuration mode
+   (`configure terminal` … `end`) at the start of each session, best effort.
+   A rejection only logs one warning. The setting is a CLI display option; it
+   would only persist if `save_config` is run afterwards. Set
+   `SWITCH_PAGING_OFF=0` to skip it.
+2. Runs every exec command (`show`, read-backs, `save`) through its own read
+   loop: when the last visible line is a pager prompt (`--More--`,
+   `-- More --`, `--More-- (NN%)`, `More: <space>, Quit: q …`,
+   `<--- More --->`, `Press any key to continue`) it sends one space, and it
+   finishes on the real prompt (`<hostname>#`). Pager text, backspaces, ANSI
+   sequences, orphaned ESC bytes, other control characters, the command echo,
+   and the trailing prompt are stripped. Blank lines directly before or after
+   a page break (the pager's erase sequence, which netmiko turns into
+   newlines, and trailing blanks at the end of a page) are dropped; blank
+   lines elsewhere in the output are kept.
+3. Gives up after `SWITCH_READ_TIMEOUT` seconds without new output. The error
+   contains the last visible line, so an unknown pager prompt can be added.
+4. For `save` only: if the last visible line ends in a Y/N confirmation
+   (`(y/n)`, `[Y/N]`, `(yes/no)`, optionally followed by `:` or `?`), it
+   answers `y` once. A second confirmation is not answered and fails. Any
+   other prompt (for example `Are you sure?` or `[confirm]`) is not
+   answered and runs into the timeout; `save_config` then reports that
+   whether startup-config was written is unknown. `show` and read-backs
+   never answer a confirmation. The real LGS328PC save prompt is **not
+   live-confirmed** ([#4](https://github.com/WackEarl/lgs-switch-mcp/issues/4)).
+
 ## Tools
 
 | Tool | Effect | Saved? |
@@ -281,7 +293,10 @@ Descriptions: 1–32 characters from `[A-Za-z0-9 ._-]`, with no leading or
 trailing spaces. Quotes are not allowed in the input, so the wrapper's
 own quoting cannot be broken out of.
 
-## Security model
+The SNMP tools, their command sequences, checks and limits are described in
+[docs/snmp.md](docs/snmp.md).
+
+## Security
 
 - **Default deny** for `show`. Only commands listed in `allowed_commands` run;
   `denied_commands` always wins. The allow list does not expand abbreviations
@@ -347,582 +362,23 @@ own quoting cannot be broken out of.
 - **paramiko 4.0.0** for `ssh-rsa`/SHA-1 host keys. Do not bump to 5.x
   without a live SSH check.
 
-## Paging
+## Documentation
 
-The LGS CLI (ISS-based firmware) pages long output. netmiko's `cisco_s300`
-driver sends `terminal datadump`, which this firmware does not honour, and
-`set cli pagination off` is rejected in privileged exec. This package
-therefore:
+| Document | Contents |
+| --- | --- |
+| [docs/snmp.md](docs/snmp.md) | SNMP tools: CLI syntax, read/write view split, PoE, protected ports |
+| [docs/live-tests.md](docs/live-tests.md) | Retests, live test, live-test status and checklist |
+| [CHANGELOG.md](CHANGELOG.md) | What changed in each version |
 
-1. Tries `set cli pagination off` in Global Configuration mode
-   (`configure terminal` … `end`) at the start of each session, best effort.
-   A rejection only logs one warning. The setting is a CLI display option; it
-   would only persist if `save_config` is run afterwards. Set
-   `SWITCH_PAGING_OFF=0` to skip it.
-2. Runs every exec command (`show`, read-backs, `save`) through its own read
-   loop: when the last visible line is a pager prompt (`--More--`,
-   `-- More --`, `--More-- (NN%)`, `More: <space>, Quit: q …`,
-   `<--- More --->`, `Press any key to continue`) it sends one space, and it
-   finishes on the real prompt (`<hostname>#`). Pager text, backspaces, ANSI
-   sequences, orphaned ESC bytes, other control characters, the command echo,
-   and the trailing prompt are stripped. Blank lines directly before or after
-   a page break (the pager's erase sequence, which netmiko turns into
-   newlines, and trailing blanks at the end of a page) are dropped; blank
-   lines elsewhere in the output are kept.
-3. Gives up after `SWITCH_READ_TIMEOUT` seconds without new output. The error
-   contains the last visible line, so an unknown pager prompt can be added.
-4. For `save` only: if the last visible line ends in a Y/N confirmation
-   (`(y/n)`, `[Y/N]`, `(yes/no)`, optionally followed by `:` or `?`), it
-   answers `y` once. A second confirmation is not answered and fails. Any
-   other prompt (for example `Are you sure?` or `[confirm]`) is not
-   answered and runs into the timeout; `save_config` then reports that
-   whether startup-config was written is unknown. `show` and read-backs
-   never answer a confirmation. The real LGS328PC save prompt is **not
-   live-confirmed** ([#4](https://github.com/WackEarl/lgs-switch-mcp/issues/4)).
+## Development
 
-## SNMP tools
-
-These tools exist so Home Assistant can use a **non-default SNMPv2c
-community** that is read-write (or read-only) but restricted to IF-MIB,
-and so the default `public` / `private` communities and the default v3
-user `noAuthUser` can be removed afterwards. They send only fixed
-command sequences; there is no generic SNMP configure tool.
-
-Creating a column in a write view (`snmp view <view> <column>
-included`) and reading it back from `show snmp viewtree` were confirmed
-in the 0.2.0 live check. **Community create/remove syntax and the SNMP
-read/write path through an external client are not live-confirmed.**
-`SWITCH_SNMP_WRITE_ENABLED` should stay unset (or anything other than
-`1`) until then; the tools fail closed. The
-command templates live in `src/lgs_switch_mcp/snmp_cli.py` and
-cite their source. The primary source is the official Linksys LGSXXX
-CLI User Manual, chapter 19
-([MAN_LGSXXX_LNKPG-00878_Rev_A00.pdf](https://downloads.linksys.com/support/assets/others/MAN_LGSXXX_LNKPG-00878_Rev_A00.pdf)):
-
-```
-snmp view <ViewName> <OIDTree> included
-snmp view <ViewName> <OIDTree> excluded
-snmp user <UserName>
-snmp group <GroupName> user <UserName> security-model v2c
-snmp access <GroupName> v2c read <ReadView> write <WriteView|none> notify none
-snmp community name <CommunityName> security <SecurityName>
-no snmp community name <CommunityName>
-no snmp user <UserName>
-show snmp community
-show snmp viewtree
-show snmp group
-show snmp group access
-show snmp user
+```bash
+uv sync --extra dev
+uv run --extra dev pytest
 ```
 
-View names are compared exactly (case-sensitive). A view name that
-differs from an existing view only in letter case (for example `wv` and
-`WV`) is refused, because it is not confirmed whether the switch treats
-view names case-sensitively.
-
-This is **not** Cisco IOS (`snmp-server community X view V rw`). Generic
-Aricent ISS documentation (Super Micro SNMP Configuration Guide, Cisco
-Skylight/Flex SNMP commands) often uses `snmp community index <Index>
-name <Name> security <Security>` and a `volatile|nonvolatile` storage
-flag. The tools use the Linksys form **without** `index` and without
-that flag. If the device rejects a command, stop and confirm the ISS
-variant live; do not guess.
-
-**No underscores.** On an LGS328PC, `snmp view ha_read 1.3.6.1.2.1.2
-included` was rejected with `% Invalid Input`, while the same command with
-`haread` was accepted. View names therefore may not contain `_`, the
-derived group and security names have no separator, and
-`snmp_community_create` refuses a community value that contains `_`
-(`snmp_community_remove` and redaction still accept such a value).
-
-`snmp_community_create` sends up to four commands one at a time (`snmp user
-<view>sec`, group, access, community) and stops at the first failure. The
-error names the step, what was sent before it and that nothing later was
-sent. The switch refuses a group for an unknown user, so the user comes
-first; if `show snmp user` already lists `<view>sec`, that step is left out
-(three steps). If the user or group step fails, a user that this call
-tried to create is removed again with `no snmp user`, unless a group already
-holds it; the error says whether it is gone or may still be there. A user
-that existed before is never removed. There is no rollback for group, access
-and community: after a failure at those later steps, check `show snmp user`,
-`show snmp group` and `show snmp group access`. The user has no password and
-belongs to the v2c group only; if `show snmp group` lists it with another
-security model, the call reports a failed verification.
-
-The community string is **only** read from `SWITCH_SNMP_COMMUNITY` (8–32
-characters from `[A-Za-z0-9_]`, not `public`/`private`). It is never a
-tool argument and is not reused as the group or security name (those are
-derived as `<view>grp` / `<view>sec`). It is replaced with `[REDACTED]`
-in tool output, audit entries, and exceptions, including `re.escape`/`repr`
-forms and a wrapped `snmp community name … security` span. An invalid env
-value is not used for redaction (and is warned at startup). SNMP write
-tools disable the netmiko session log for that session so a community
-echo cannot sit in the log in the clear. The `show` tool also disables
-the session log for `show snmp community`, `show snmp viewtree`, and
-`show snmp user`. `show snmp community` output is redacted even when it
-is run through the `show` tool; session-log Community Name fields are
-masked by label even when the name is not the configured secret.
-Validation failures never echo the secret.
-
-Suggested order, each call unlock-gated:
-
-1. `snmp_view_create("<view>", "interfaces")` — OID `1.3.6.1.2.1.2`
-2. `snmp_view_create("<view>", "ifmib")` — OID `1.3.6.1.2.1.31`
-3. `snmp_view_create("<view>", "power-ethernet")` — OID
-   `1.3.6.1.2.1.105`, so HA can read PoE state and budget
-4. For `rw` only:
-   `snmp_write_view_create("<view>w", "ifAdminStatus")`,
-   `snmp_write_view_create("<view>w", "ifAlias")` and, for PoE
-   switching, `snmp_write_view_create("<view>w", "pethPsePortAdminEnable")`
-5. `snmp_community_create("<view>", "rw", "<view>w")` (or
-   `snmp_community_create("<view>", "ro")`)
-6. `snmp_community_remove("public")` then `snmp_community_remove("private")`
-   — refused unless the configured community is present and mapped to a
-   read view whose included subtrees are only on that allowlist (not
-   `iso` / the whole tree) and, if it has write access, to a separate
-   write view that passes the write-view check below
-7. `snmp_user_remove("noAuthUser")`
-8. `save_config` when you are ready to persist
-
-### Read/write view split
-
-A RW community never writes through its read view. `snmp access` names a
-separate write view (manual p. 103: `read <ReadView | none> write
-<WriteView | none>`), so the read view holds whole MIB subtrees (IF-MIB,
-ifMIB, POWER-ETHERNET-MIB) while the write view holds only the writable
-columns. A write view passes the check (before
-binding, after `snmp_write_view_create`, after `snmp_community_create`,
-and before `snmp_community_remove`) only if, in `show snmp viewtree`:
-
-- every entry of the view has an explicit `included` / `excluded` type,
-  an OID in a known format and an exact mask (see below);
-- it includes at least one subtree, and its included subtrees are only
-  the columns `1.3.6.1.2.1.2.2.1.7` (ifAdminStatus),
-  `1.3.6.1.2.1.31.1.1.1.18` (ifAlias) and `1.3.6.1.2.1.105.1.1.1.3`
-  (pethPsePortAdminEnable), never a whole MIB such as `1.3.6.1.2.1.2` or
-  `1.3.6.1.2.1.105` and never an instance;
-- it is not the same view as the read view.
-
-Excluded entries (for example from an older build) only narrow a view and
-are accepted, but none are required or sent.
-
-`snmp_write_view_create` sends one line, `snmp view <view> <column>
-included`, with netmiko `error_pattern="%"` (ISS error lines start with
-`%`), then reads `show snmp viewtree` back and runs the check above. If
-the column was already there, nothing is sent. On any error after
-sending, the column added by this call is removed again (`no snmp view
-<view> <column>`) and `show snmp viewtree` must match the state before
-the call exactly; otherwise the result says `ROLLBACK NOT VERIFIED` and
-the view must not be bound to a community. A column that existed before
-the call is never removed. The rollback is the only place that sends
-`no snmp view`.
-
-OIDs from `show snmp viewtree` go through one normalization
-(`oid_arcs`): whitespace, one leading dot, a leading `iso` (= `1`, only
-when followed by `3`) and trailing dots are accepted, so `.1.3.6.1…`,
-`iso.3.6.1…` and `1.3.6.1…` are the same OID; `iso.1.3.6.1…`, a bare
-`iso` and other variants are refused instead of reinterpreted. Prefixes are compared by whole arcs, so
-`1.3.6.1.2.1.105` is not below `1.3.6.1.2.1.10`. Any other format makes
-the check refuse (fail-closed), in the read-view precheck as well.
-
-Masks follow RFC 3415: bit *n* belongs to sub-identifier *n*, a missing
-or short mask is extended with ones, and bits beyond the OID length do
-not matter. A mask is exact when every bit that covers an arc of the OID
-is 1. Accepted spellings: empty / `none` / `-`, dotted bits (`1`,
-`1.1.1`) and hex octets (`ff`, `ff:e0`, `0xffe0`). The 0.2.0 live check
-showed that after adding a column, the switch prints a mask with one `1`
-per arc (`Subtree Mask : 1.1.1.1.1.1.1.1.1.1.1` for
-`1.3.6.1.2.1.105.1.1.1.3`) and `Storage Type : Non-volatile` immediately.
-The earlier read-only check printed `Subtree Mask : 1` for OID `1`. A
-hex mask such as `ff:e0` for an 11-arc column is also accepted, while a
-mask with a 0 inside the OID (a wildcard, such as `ff:c0` for an 11-arc
-OID) is refused.
-
-The viewtree parser reads the layout from the network admin's read-only check:
-
-```
-View Name    : iso
-Subtree OID  : 1
-Subtree Mask : 1
-View Type    : Included
-```
-
-(no leading dot, no `iso.`, with a mask; the views on the switch are
-`iso` and `restricted`). Blocks are split on `-----` lines and before
-every `View Name` line, so blank-line separated blocks work too.
-
-After a create, the access entry must name exactly the requested read and
-write views. A failed check before sending refuses; after sending it is
-reported as "Configuration was sent, verification failed". Read views
-are also refused if any of their entries has an unrecognised mask.
-
-### PoE over SNMP
-
-Home Assistant reads bandwidth counters from IF-MIB / ifMIB and PoE
-state (detection status, power budget) from POWER-ETHERNET-MIB
-`1.3.6.1.2.1.105`, which is **not** inside IF-MIB, through the read view.
-It switches ports with `ifAdminStatus` (`1.3.6.1.2.1.2.2.1.7`), sets
-descriptions with `ifAlias` (`1.3.6.1.2.1.31.1.1.1.18`), and turns PoE
-on or off with `pethPsePortAdminEnable` (`1.3.6.1.2.1.105.1.1.1.3`)
-through the write view (decision in Vikunja task 48). Only that PoE
-column is writable, never the whole PoE MIB.
-
-pethPsePortTable is indexed by
-`pethPsePortGroupIndex.pethPsePortIndex`, which need not equal the port
-number or the ifIndex. Whether the LGS328PC implements
-`1.3.6.1.2.1.105` (or only a vendor MIB) is unconfirmed; if it does not,
-the fallback is PoE read-only (no `pethPsePortAdminEnable` in the write
-view).
-
-> **Note on 0/15:** 0/15 feeds a LINOVISION EoC converter that powers the
-> Zigbee router at the far end over PoE. Do **not** turn PoE (or the
-> port) off on 0/15, or the Zigbee router goes down. The owner decided
-> against a hard lock (task 48, comment 69): 0/15 is not in
-> `SWITCH_PROTECTED_PORTS`. Since 0.3.0 it can be listed in
-> `SWITCH_CAUTION_PORTS`, so the CLI port write tools need
-> `confirm_caution_port=true`; SNMP does not block it.
-> In Home Assistant its PoE and port switches should be disabled.
-
-### SNMP and protected ports
-
-**The protected ports are only protected at tool level.**
-`SWITCH_PROTECTED_PORTS` (production: `0/10`, which powers the Unraid
-server through a PoE splitter, and `0/24`, the uplink) is enforced by
-the tools of this server: `port_disable`, `poe_disable` and the 0.3.0
-port write tools refuse those ports, and refuse every port if the
-variable is unset, empty or invalid (fail-closed). This server has no
-tool that writes SNMP values itself.
-
-There is **no** protection at SNMP level (the owner's decision of
-2026-11-13; earlier builds excluded the protected ports in the write
-view, which needed live ifIndex / PoE index mappings). The write view
-makes `ifAdminStatus`, `ifAlias` and `pethPsePortAdminEnable` writable
-for **every** port. Anyone who has the write community can switch off
-0/10 or 0/24 (or cut their PoE) with a direct SNMP SET, past these tools;
-the switch then needs local access to recover. Therefore:
-
-- keep the write community secret and use it only where it is needed
-  (Home Assistant); give everything else a read-only community;
-- keep the write view to the columns that are really used (leave out
-  `pethPsePortAdminEnable` if PoE switching is not needed);
-- restrict UDP/161 at the firewall to the hosts that need it (the network
-  admin handles the ACL as a separate work package); these tools set no
-  source-IP / `transporttag` restriction;
-- disable the HA switches for 0/10, 0/24 and 0/15.
-
-### Live-test checklist (network admin)
-
-Confirmed in the 0.2.0 live check (see [Live-test status](#live-test-status)):
-
-- Refused config lines print an error starting with `%` (`% Invalid
-  input detected at '^' marker`).
-- `show snmp view` is an alias of `show snmp viewtree`.
-- After `snmp_write_view_create`, `show snmp viewtree` prints the column
-  OID as given (no leading dot), a mask of one `1` per arc
-  (`1.1.1.1.1.1.1.1.1.1.1` for `1.3.6.1.2.1.105.1.1.1.3`), `View Type :
-  Included`, and `Storage Type : Non-volatile` immediately, without
-  `save_config`. The column is accepted without a mask in the create
-  command.
-
-Still unconfirmed:
-
-- Exact syntax: does `snmp community name … security …` work, or is the
-  ISS `index` form required? (The switch lists communities under a
-  Community Index, so the `index` form may be needed.) Is `notify none`
-  / `write none` accepted?
-- Storage type of a new group / community and whether `save_config`
-  actually persists them (new views are already Non-volatile).
-- Whether `enable snmpagent` is required first.
-- Is `snmp user <view>sec` (no password) accepted, and does `no snmp
-  user <view>sec` remove it?
-- Exact `show snmp community` layout (the parser assumes ISS
-  `Key: value` blocks separated by `-----`). `show snmp viewtree`,
-  `show snmp user`, `show snmp group` (which prints the member as
-  `Security Name`) and `show snmp group access` use such blocks.
-- Exact spelling of the default communities and of `noAuthUser`.
-- SET of `ifAlias` with the new view.
-- That `no snmp view <view> <oid>` removes exactly that entry (used
-  for rollback; not triggered in the 0.2.0 check).
-- That a GET/WALK of `1.3.6.1.2.1.105` works with the community and a
-  SET of `pethPsePortAdminEnable` and `ifAdminStatus` works on a free
-  port (e.g. 0/18) through an external SNMP client. If PoE SET fails,
-  fall back to PoE read-only. Do **not** SET 0/10 or 0/24: nothing at
-  SNMP level stops it.
-- Confirm leftover `public` / `private` / `noAuthUser` are gone, and
-  that the session log and tool output never contain the community.
-- Terminal width: `cisco_s300` `session_preparation` already sends
-  `terminal width 511`. Confirm that is in effect (no extra width
-  command is sent by these tools) and that `snmp community` lines do
-  not wrap mid-secret in a way that a later live check would miss.
-
-## What is new in 0.3.0
-
-- **Breaking:** `port_set_admin_state` and `poe_set` are replaced by
-  `port_enable` / `port_disable` and `poe_enable` / `poe_disable`, so the
-  hub can lock the disabling direction only. Every write tool, including
-  `port_set_description`, `save_config` and the SNMP tools, now defaults to
-  `dry_run=true`; callers must pass `dry_run=false` to change anything.
-  Write results are JSON.
-- New read and write tools (see [Tools](#tools)).
-- New `commands.yml` entries (read-only): `show logging-server`,
-  `show security-suite`, `show access-lists [*]`, `show port-isolation
-  status`, `show monitor [*]`, `show ip dns name-server`, `show clock
-  properties`, `show dot1x [*]`, `show radius server` (strict
-  redaction), `show rmon [*]`, `show qos global info`, `show priority-map`,
-  `show class-policy`, `show scheduler`, `show ip igmp snooping [*]`,
-  `show ipv6 mld snooping [*]`, `show voice vlan`, `show ipv6 interface`,
-  `show ipv6 route`, `show cli`, `show history`, `show ip http secure
-  server status`. `show running-config`, `show startup-config`, `show
-  current*`, cable diagnostics, other `show radius` commands and the
-  broad SNMP dumps stay denied for `show`.
-- Not included on purpose: port mirroring (an automatic removal after N
-  minutes cannot be guaranteed by a stdio server that the hub stops when
-  idle), management ACLs (lock-out risk; a click guide instead),
-  TFTP config export (only needed if `show running-config` does not exist
-  on this firmware), environment / SFP values (no CLI command in the
-  manual; find them with `show_help` first), speed/duplex, VLANs,
-  users/passwords, reboot/reset, SSH off, Telnet on, LAG/STP, `interface
-  range`, free-form config.
-
-## What is new in 0.3.2
-
-Fixes from the read-only retest of 0.3.1. After that retest the
-switch's SSH service stopped answering; 0.3.2 rebuilds the session
-handling so the server cannot pile up SSH sessions on the switch:
-
-- **SSH sessions:** at most one SSH session to the switch at a time,
-  shared by tool calls and the background config dump. A clean session
-  is kept for `SWITCH_SESSION_IDLE` seconds (default 10) and reused,
-  then logged out with `exit`. A session that ends in a timeout is
-  aborted (Ctrl-C, pager quit, output drained), logged out with `exit`
-  (`end` first in config mode) within `SWITCH_LOGOUT_TIMEOUT`, and only
-  then is the transport closed hard. No session is ever left open.
-- **Connect leak:** netmiko kept an authenticated SSH transport open
-  when opening the shell channel failed during connect (the connection
-  object never reached the caller). The connection is now opened in two
-  steps so a failed connect is always closed.
-- **Reconnect protection:** after a command timeout or a failed or slow
-  connect no new connection is opened for `SWITCH_COOLDOWN_BASE` seconds
-  (default 30, doubling per failure up to `SWITCH_COOLDOWN_MAX`, default
-  600; kept across restarts). Calls answer `Switch cooling down …; retry
-  in Ns` at once. Nothing retries automatically; the only exception is
-  `poe_cycle` switching PoE back on once after a failed cycle.
-- **Shutdown:** on process end (stdin closed, SIGTERM, SIGHUP) the kept
-  session is logged out.
-- **Timeouts and the session hang:** a call that outlived the caller's
-  request timeout (MCP `-32001`) kept the session lock, and every later
-  call queued behind it, also after `wake_server`. Every call now has a
-  wall-clock budget (`SWITCH_CALL_BUDGET`, default 45 s) for the lock
-  wait, the connect and each command, also while a device keeps sending.
-  The lock wait is bounded, so a hung call cannot block later calls.
-- **config_read / config_backup / config_diff:** the running-config dump
-  runs in the background; a slow dump answers `Pending` instead of
-  running into the caller's timeout, and the next call gets the result.
-- **PoE parser:** `admin` (column `State`) and `auto_class` (from the
-  Power Limit Type) are filled for the live LGS328PC layout.
-- **Ports:** `Gi0/15`-style ports are accepted everywhere a switch port
-  is a parameter, normalised to `0/15` before the protected and caution
-  port checks.
-- **health_summary:** an environment show that is not on the allowlist
-  is named in `environment_skipped` instead of being left out silently.
-- **audit_tail:** `unfinished` entries carry `age_ms`.
-
-## What is new in 0.3.1
-
-Fixes from the first live check of 0.3.0 on the LGS328PC (firmware
-1.01.02.02, read tools only):
-
-- **Config reads:** the running-config is read with `show current
-  running-config`. The LGS has no show command for the startup-config:
-  `config_read("startup")` / `config_backup("startup")` answer
-  `Not available:` without sending anything. The pre-write snapshot uses
-  the running-config, so `SWITCH_PRE_WRITE_SNAPSHOT=required` works again.
-- **save_config / config_diff:** a real `save_config` stores the masked
-  running-config it saves (tag `pre-save`); that copy is the baseline for
-  `config_diff` and for the next save's diff. Saves done outside this
-  server are not seen; `Config Save Status` is always returned.
-- **PoE parser:** the Port column holds `1`–`24`; multi-word columns
-  (`Power Limit Type`, `Auto Class`, `Max Power(W)`) no longer leak into
-  the power, class or device fields. New fields `max_power_w`,
-  `auto_class`, `limit_type`.
-- **VLAN parser:** `show vlan` key/value blocks (`Vlan ID : 1`, `Member
-  Ports : …`, `Untagged Ports : …`, wrapped lines, `Po` ports);
-  `port_status` reports a `parse_warning` when nothing is recognised.
-- **Allowlist (`examples/commands.yml`):** `show monitor all` and `show
-  monitor session *` instead of the incomplete `show monitor`; `show
-  priority-map in-priority-type` instead of `show priority-map`; `show
-  version` moved to the deny list (invalid on the LGS); new `show device
-  temperature`, `show system fan`, `show system utilization`, also read
-  by `health_summary`. There is no `show authorized-manager` (nor `show
-  env*`, `show cpu*`, `show memory*`).
-- **show_help:** a `snmp   SNMP information` help line was hidden as
-  `[REDACTED-LINE]` (it looked like an SNMP config line). Help entries
-  without a sensitive word are kept now; the other rules are unchanged.
-- **show radius server:** returned an empty result live. Strict redaction
-  replaces lines but never removes them, so the device printed nothing
-  (no RADIUS server configured), even though 802.1X uses RADIUS.
-- **Audit:** every call writes a start line; a call that never returns
-  (hub timeout `-32001`, restart) shows up as `unfinished` in
-  `audit_tail`. Result lines carry `call_id` and `duration_ms`.
-- **port_set_description:** refuses protected ports and needs
-  `confirm_caution_port=true` on caution ports (**behaviour change**).
-- **Tool descriptions** name the configured protected and caution ports
-  (read from `SWITCH_PROTECTED_PORTS` / `SWITCH_CAUTION_PORTS` at start).
-- **mac_table:** the listing showed 54 entries (with the device's own
-  total line), `show mac-address-table count` reported 85 dynamic
-  addresses. The listing is complete, so the gap is the device's
-  counting; `count_note` reports it instead of guessing.
-
-## Retest 0.3.2 (network admin)
-
-1. `config_read()`: masked running-config, or `Pending` first and the
-   result on the next call. No hub timeout. Then `config_backup()` and
-   `config_diff()`.
-2. `show users`: a result or a tool error within about 45 s, no `-32001`;
-   right after it `show clock` works.
-3. `health_summary`: `environment.fan` present (deployed `commands.yml`
-   needs `show system fan status`), or `environment_skipped` says why.
-4. `poe_status`: `admin` and `auto_class` filled.
-5. `port_counters(port="Gi0/15")` works like `port="0/15"`; write tools
-   with `dry_run=true` refuse `Gi0/10` and `Gi0/24` as protected ports.
-6. `audit_tail`: finished calls with `duration_ms`, cut-off ones as
-   `unfinished` with `age_ms`.
-7. Sessions: restart the MCP server once after the update so SSH
-   sessions left by 0.3.1 are gone, and check in the switch's web UI
-   that no old SSH sessions remain. Two read calls within 10 s use one
-   login (audit log, switch log); about 10 s after the last call the
-   session is gone again.
-8. Cooldown: one `show users` that runs into the call budget is
-   followed by `Switch cooling down …; retry in 30s` for the next call,
-   without a new login. After the cooldown one call works again.
-
-## Retest 0.3.1 (network admin)
-
-1. `config_read()` returns the masked running-config; `config_read("startup")`
-   answers `Not available`. No secret visible in the config.
-2. `config_backup()`, then `config_diff()` (no baseline yet: only the status).
-3. `poe_status`, `health_summary`, `port_status` with `include_raw=true`:
-   PoE ports, VLANs and `environment` filled, `parse_warnings` empty.
-4. `show monitor all`, `show priority-map in-priority-type vlanPri` (and
-   `ipDscp`), `show device temperature`, `show system fan status`, `show
-   system utilization`; `show
-   version` is refused.
-5. `show_help("")`: no `[REDACTED-LINE]` between `security-suite` and
-   `snmp-server`.
-6. `audit_tail`: start and result lines folded, `duration_ms` present.
-7. The write checks 7–13 of the 0.3.0 list below (not run yet), including
-   `save_config` (now: stored copy and diff to the previous save).
-
-## Live test 0.3.0 (network admin)
-
-Results of the first check (read tools only) are in "What is new in
-0.3.1"; points 7–13 are still open. The original list, in this order:
-
-1. `show running-config` and `show startup-config` exist (`config_read`
-   for both). Result: only `show current running-config` exists, no
-   startup show (fixed in 0.3.1).
-2. `config_read` output: no secret is visible (communities, SNMPv3 keys,
-   user passwords, RADIUS key, certificates); structure stays readable.
-3. Parsers against real output: `health_summary`, `port_status`,
-   `port_counters`, `mac_table`, `lldp_neighbors`, `poe_status` with
-   `include_raw=true`; `parse_warnings` should be empty.
-4. New `show` entries from the list above, one by one; especially that
-   `show radius server` hides the key.
-5. `show_help("")`, `show_help("interfaces")`: help listing comes back,
-   the prompt is clean afterwards, nothing is executed. Then look for
-   `show env*`, `show cpu*`, `show memory*`, `show storm-control*`,
-   `authorized-manager`.
-6. `counters_delta` twice (baseline, then delta).
-7. Dry runs of every write tool; then on a free port (e.g. 0/18), with
-   `dry_run=false`: `port_security_set` (limit, then off),
-   `storm_control_set` (then off), `rate_limit_set` (then off),
-   `poe_cycle`, `cable_diag`, `clear_counters("0/18")`. Confirm
-   the read-backs and the interface block of the running-config.
-8. `syslog_set` to the allow-listed receiver, then `enabled=false`: does
-   `no logging-server …` with the full arguments remove the entry?
-9. `system_identity_set(location=…, contact=…)`; quoting of values with
-   spaces. `name` only if a prompt change is acceptable (the prompt is
-   re-detected; a broken session afterwards would show here).
-10. `mgmt_services_set(https=true)`, check HTTPS in a browser, then
-    `mgmt_services_set(http=false)`; read-back wording of `show ip http
-    secure server status` (`Enabled`/`Disabled`).
-11. `clear_counters()` without port: does it ask for a confirmation?
-12. `save_config(dry_run=true)`, then `dry_run=false`: stored copy of the
-    saved running-config, diff and `Config Save Status`; the save prompt (#4).
-13. Protected ports: every port write tool except `port_enable` and
-    `poe_enable` refuses the protected ports (`port_set_description`
-    included since 0.3.1); caution ports need `confirm_caution_port=true`.
-14. `audit_tail` shows the calls above, without secrets.
-
-## Live-test status
-
-Confirmed on LGS328PC, firmware 1.01.02.02, in the 0.2.0 live check
-(network admin, commit 177dc84, 2026-11-13):
-
-- Device error lines start with `%` (example: `% Invalid input
-  detected at '^' marker`).
-- `snmp view <view> <column> included` (no mask) is accepted for a
-  write-view column such as `1.3.6.1.2.1.105.1.1.1.3` or
-  `1.3.6.1.2.1.2.2.1.7`.
-- `show snmp viewtree` prints `Subtree OID  : 1.3.6.1.2.1.105.1.1.1.3`
-  / `Subtree Mask : 1.1.1.1.1.1.1.1.1.1.1` (one `1` per arc),
-  `View Type : Included`, `Storage Type : Non-volatile` immediately
-  (no `save_config`), `Row Status : Active`. `show snmp view` is an
-  alias of `viewtree`.
-- `port_set_admin_state` and `poe_set` (CLI, not SNMP; 0.3.0 replaces
-  them with `port_enable` / `port_disable` / `poe_enable` / `poe_disable`
-  that send the same commands) worked on a free port (0/18) and were
-  reversed.
-
-Not verified in that check:
-
-- The SNMP read/write path through an external client (GET/WALK of
-  `1.3.6.1.2.1.105`, SET of `pethPsePortAdminEnable` / `ifAdminStatus`
-  / `ifAlias`).
-- Community create/remove syntax (the switch lists communities under a
-  Community Index, so the ISS form with `index` may be required).
-- `no snmp view <view> <oid>` removing exactly one entry.
-
-Confirmed on LGS328PC, firmware 1.01.02.02 (0.1.0 and 0.1.1 live tests):
-
-- paramiko 4.0.0 negotiates `ssh-rsa`/SHA-1; strict host-key check works.
-- Login lands directly in privilege 15 (`LGS328PC#`); no enable needed, no
-  banner, no second login prompt.
-- `show version` does not exist; use `show system information`.
-- Bare `show system` is not on the allowlist (incomplete prefixes
-  failed live); use `show system information`, `show system fan
-  status`, or `show system utilization`.
-- Read-back `show power inline gigabitethernet 0/N` works.
-- Read-back `show interfaces gigabitethernet 0/N` works; output starts with
-  e.g. `Gi0/24 up, line protocol is up (connected)`.
-- The pager loop completes long outputs (`show interfaces status`,
-  `show power inline`, `show interfaces gigabitethernet 0/24`), tested with
-  `SWITCH_PAGING_OFF=0`.
-- Error heuristic: after ANSI/control stripping, a line is a failure if it
-  contains `%` anywhere (including a same-line prompt such as
-  `LGS328PC(config-if)#% Invalid input`), or if — after removing a leading
-  prompt (`hostname`, optional `(config…)`, then `#` or `>`) — the remainder
-  is not empty, is not one of the commands just sent (compared after
-  dropping double quotes and collapsing whitespace), and contains the word
-  `Error` or `Invalid` (case-insensitive). Echoed commands such as
-  `description "Error LED"` or the unquoted echo `description Error LED`
-  are skipped. Invalid commands on this firmware
-  return `% Invalid input detected` (confirmed live).
-- `description <two words>` unquoted is rejected (`% Invalid input detected`
-  at the second word); fixed in 0.1.2 by quoting.
-
-Still to confirm with 0.1.2:
-
-- Quoted `description "<text>"` is accepted and shown without quotes in
-  `show interfaces description`. The exact table layout of that command
-  is assumed (Cisco/ISS-style fixed-width `Description` column, `Gi0/N`
-  rows) and should be confirmed live.
-- Page breaks without leftover ESC bytes or blank lines.
-- Whether `set cli pagination off` in config mode is accepted.
-- The other interface tools (`shutdown`, `power inline …`) and the output of
-  `save`, including whether it asks for a confirmation and its exact text
-  ([#4](https://github.com/WackEarl/lgs-switch-mcp/issues/4)).
-- Hub `unlock` behaviour for `save_config`.
+Pinned runtime dependencies: `netmiko==4.8.0`, `paramiko==4.0.0`,
+`netmiko-mcp==0.3.0`, `mcp==2.3.0`.
 
 ## Credits
 
@@ -934,12 +390,6 @@ here. Copyright notices are also in `NOTICE`.
 - [netmiko](https://github.com/ktbyers/netmiko) by Kirk Byers, MIT License
 - [netmiko-mcp](https://github.com/ktbyers/netmiko_mcp) by Kirk Byers, Apache License 2.0
 
-## Development
+## License
 
-```bash
-uv sync --extra dev
-uv run --extra dev pytest
-```
-
-Pinned runtime dependencies: `netmiko==4.8.0`, `paramiko==4.0.0`,
-`netmiko-mcp==0.3.0`, `mcp==2.3.0`.
+[MIT](LICENSE); notices of the projects used are in [NOTICE](NOTICE).

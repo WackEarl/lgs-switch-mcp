@@ -1,7 +1,7 @@
 """Synthetic ISS-style outputs for the 0.3.0 parser tests.
 
 Written from the LGS CLI manual layouts; not recorded on a device. Replace
-or extend with recorded outputs after the live check (see README).
+or extend with recorded outputs after the live check (see docs/live-tests.md).
 """
 
 SYSTEM = """
